@@ -10,12 +10,15 @@ void main() {
   late FloatingBarController controller;
 
   setUp(() => controller = FloatingBarController());
-  // 最后一个用例自己 dispose，这里允许重复调用。
+  // 最后一个用例自己 dispose，这里允许重复调用（控制器本身幂等）。
   tearDown(() {
     try {
       controller.dispose();
     } on FlutterError {
       // 已释放。
+    } on StateError {
+      // Flutter 3.50 起重复 dispose 抛 TypeError 家族之外的 StateError
+      // （ChangeNotifier.debugAssertNotDisposed），一并容忍。
     }
   });
 

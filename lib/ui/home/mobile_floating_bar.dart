@@ -47,6 +47,10 @@ class FloatingBarController extends ChangeNotifier {
 
   @override
   void dispose() {
+    // 幂等：Flutter 3.50 起 ChangeNotifier.dispose 在重复调用时抛 StateError
+    // （旧版本是 FlutterError）。控制器由工作区外壳持有并在卸载时释放，
+    // 热重载 / 测试清理等场景可能再调一次，这里直接忽略而不是崩掉。
+    if (_disposed) return;
     _disposed = true;
     super.dispose();
   }

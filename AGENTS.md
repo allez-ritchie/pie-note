@@ -32,6 +32,7 @@
 （Android Keystore / Linux 系统密钥环 / Windows 凭据管理器）保存密码，`shared_preferences` 保存 Base URL
 等非敏感配置，状态管理用 `flutter_riverpod`，Markdown 渲染用 `flutter_markdown_plus`，
 直接读 Markdown AST（自定义围栏代码块构建器）用 `markdown`，围栏代码块语法高亮用 `re_highlight`，
+` ```mermaid ` 代码块用 `mermaid_flutter`（+ 直接用到的 `mermaid_core`）渲染成图表，
 选择本地文件上传来源用 `file_selector`。
 
 > 本 App 的定位是**客户端**：不做离线笔记同步/冲突合并，不做本地数据库镜像。
@@ -191,6 +192,7 @@ multipart/form-data**（`/api/sources/json` 是只支持文本的 legacy 端点�
 | `lib/ui/notes/markdown_table_view.dart` | 可交互表格：单元格就地编辑、悬停新增行列、列顶六点手柄选整列、右键/长按菜单（剪切复制粘贴 / 文本格式 / 对齐 / 插入删除行列）、矩形框选。 |
 | `lib/ui/notes/markdown_table_strings.dart` | 表格交互的全部文案（新增行列、右键菜单、对齐、文本格式）。 |
 | `lib/ui/notes/markdown_code_block.dart` | 围栏代码块渲染：右上角语言角标 + 点按复制、等宽铺满正文、超宽行内部横向滚动；正文交给 `markdown_code_highlight.dart` 上色。 |
+| `lib/ui/notes/markdown_mermaid_block.dart` | ` ```mermaid ` 围栏代码块渲染成图表：`pre` 构建器按 info string 分流、主题映射（`mermaidThemeFrom`）、按正文宽度等比缩放（缩到 0.55 为止，再宽就内部横向滚动）、复制源码、「查看大图」可缩放弹窗、解析失败退回源码 + 原因，以及按 `(源码, 主题)` 的 LRU 场景缓存。 |
 | `lib/ui/notes/markdown_code_highlight.dart` | 围栏代码块的语法高亮：`re_highlight`（highlight.js v11.9 移植）分词 + 自写扁平 `TextSpan` 渲染器、内语言表、浅/深两套对比度校验过的配色、按代码内容做的 LRU 缓存。 |
 | `lib/ui/notes/markdown_outline.dart` | 大纲纯函数：ATX 标题解析（跳过围栏代码块）、当前标题定位、按标题分节、父子关系与折叠可见性（`headingHasChildren` / `headingAncestorIndexes` / `visibleOutlineHeadings` / `collapsibleHeadingIndexes`），以及正文目录锚点解析（`decodeAnchorFragment` / `findHeadingByAnchor`）。 |
 | `lib/ui/notes/notes_outline_panel.dart` | 大纲面板：宽窗口右侧侧栏 / 窄窗口底部面板，点标题回调跳转；自带折叠状态（单个标题 + 全部折叠/展开）。 |
@@ -216,7 +218,12 @@ multipart/form-data**（`/api/sources/json` 是只支持文本的 legacy 端点�
 
 ## 4. 构建、测试与验证
 
-环境要求：Flutter 3.4x（Dart 3.11+）、Android SDK 36、JDK 21、`ANDROID_HOME` 已配置。
+环境要求：**Flutter 3.50+（Dart 3.12+）**、Android SDK 36、JDK 21、`ANDROID_HOME` 已配置。
+Android 侧必须用新版构建工具链（与 Flutter 3.50 官方模板一致）：Gradle **9.5.0**、
+AGP **9.3.1**、Kotlin **2.4.20**；Flutter 3.50 要求 Gradle >= 9.3.1，停在 Gradle 8.x
+构建会直接报 `Your project's Gradle version (8.14.0) is lower than Flutter's minimum
+supported version of 9.3.1`。升级 Flutter 大版本时这三处要一起对齐
+（`android/gradle/wrapper/gradle-wrapper.properties` 与 `android/settings.gradle.kts`）。
 桌面端按目标平台二选一：
 
 - **Linux**：`clang`、`cmake`、`ninja`、`pkg-config`、GTK3 开发包、`libsecret-1-dev`（见 4.2）；
@@ -370,6 +377,17 @@ pwsh -File scripts/build_windows.ps1 -Bundle       # 额外归档 dist/pie-note-
    围栏代码块右上有语言角标（`python` / `text` 等），点角标或点整块复制源码，
    角标就地变「已复制」；实时预览里点代码块主体应展开该段源码（不是复制）；
    同一篇里两段代码块宽度一致（短块不会缩成半截）。
+   Mermaid 验证点（详见 8 节的图表边界说明）：含 ` ```mermaid ` 代码块的笔记
+   （例如 `sequenceDiagram` + `participant A as 别名` + `Note over` + `<br/>`）应渲染成
+   图表而不是源码；图表块右上角标是 `mermaid`，旁边有「查看大图」与「复制代码」；
+   点「复制代码」得到原始 Mermaid 源码、角标就地变「已复制」；
+   点图表主体在实时预览里展开该段源码、在阅读视图里不改变选中态；
+   宽窗口下图表按正文宽度等比缩放不撑破正文，窄到手机宽度时缩放下限 0.55 后
+   改为图表内部横向滚动（文字始终可读）；浅色 / 深色主题下配色都跟 App 一致；
+   故意写错一行（如把 `A->>B` 写成 `garbage line here`）时不能静默消失：
+   出现「图表渲染失败，已显示源码：…」并保留源码，同时隐藏「查看大图」。
+   点「查看大图」应弹出可捏合/滚轮缩放、拖动平移的弹窗，右上角可全屏，
+   「编辑源码」在实时预览里关掉弹窗并就地展开这一段。
    正文末尾（三视图都一样）应留出约**半个视口**的空白：把笔记拖到最底部时，
    最后一行要能继续上滚到屏幕中间，而不是永远贴着页面下缘（参考 Obsidian）；
    短笔记不应因此凭空出现一大段可滚动留白（内容不足一屏时仍贴顶显示）。
@@ -589,6 +607,26 @@ build(android): 放行局域网明文 HTTP 后端地址
   正文里手写的 `[标题](#锚点)` 目录可以点（实时预览 / 阅读视图），但匹配是**宽松**的
   （GitHub slug → 去标点模糊匹配 → 前缀 / 包含），不是 CommonMark 的严格锚点语义：
   同名标题取第一个，匹配不到时提示而不是猜。
+- **Mermaid 图表**：` ```mermaid ` 代码块用 `mermaid_flutter`（mermaid.js 的纯 Dart
+  移植，`mermaid_core` 负责解析/布局、`mermaid_flutter` 用 CustomPainter 绘制），
+  **不依赖 WebView、不联网**，Android / Linux / Windows 行为一致。
+  - 只认 info string 恰好是 `mermaid`（大小写不敏感，也兼容 `{mermaid}`）；写成
+    `sequenceDiagram` 之类的其它标记会按普通代码块渲染，不会自动猜。
+  - 支持的是 mermaid_core 移植到的那种程度（时序图、流程图、类图、状态图、ER、
+    饼图、甘特图、时间线、git 图、思维导图等 28 种）；mermaid.js 的**全部**语法
+    并未 1:1 覆盖，个别新语法会解析失败——失败时**不静默**，退回等宽源码 + 原因提示。
+  - 图内字号固定 14（不用 `bodyMedium` 的 15.5/1.7，否则图里文字明显偏大），
+    配色由 `mermaidThemeFrom(ThemeData)` 从 `ColorScheme` 映射，浅/深色自动跟随。
+  - 正文里按可用宽度等比缩小；缩到 `kMermaidMinInlineScale`（0.55）还放不下时，
+    改为图表内部横向滚动，**不**继续缩小（否则字会小到不可读）。想要更大的画布用
+    「查看大图」弹窗（可缩放/平移/全屏）。
+  - 场景按 `(源码, 主题)` 做 16 条 LRU 缓存（`renderMermaidScene`）：Markdown 每次
+    重建都会重新 build 这一块，没有缓存会反复解析同一张图、拖慢输入。缓存是**全进程
+    共享**的，不要改成把 `RenderScene` 塞进 widget 状态（会随 rebuild 反复解析）。
+  - 渲染走 `keepLastGoodSceneOnError: false`：源码改坏时必须立刻看到错误与源码，
+    而不是停在上一张「看起来没问题」的旧图上。
+  - 已知限制：图表**不参与**正文选区（阅读视图里长按拖选不会选到图内文字，与
+    代码块一致）；正文里无法点击图内节点做跳转（`onNodeTap` 未接线）。
 - **不做离线编辑**：断网时列表与笔记读取失败会提示错误，不提供本地缓存兜底。
 - **不做冲突合并**：同一笔记被多处同时修改时，后保存的覆盖先保存的。
 - **AI 能力全部由后端承担**：本 App 只调用 Open Notebook 的
