@@ -9,6 +9,7 @@ import '../common/navigation.dart';
 import '../home/workspace_navigator.dart';
 import 'editor_strings.dart';
 import 'markdown_code_block.dart';
+import 'markdown_mermaid_block.dart';
 import 'markdown_outline.dart';
 import 'markdown_table.dart';
 import 'markdown_table_view.dart';
@@ -150,10 +151,11 @@ class MarkdownView extends ConsumerWidget {
               );
             },
       // 围栏代码块：右上角语言角标 + 点按复制（等宽铺满正文，见组件注释）。
+      // ` ```mermaid ` 由同一个构建器分流成图表面板，其余语言仍是高亮代码块。
       builders: {
-        'pre': MarkdownCodeBlockBuilder(
+        'pre': MarkdownCodeBlockRouterBuilder(
           textStyle: markdownCodeBlockTextStyle(theme),
-          onTap: onTapCodeBlock,
+          onTapCodeBlock: onTapCodeBlock,
         ),
       },
     );

@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
 import '../common/strings.dart';
@@ -235,37 +234,6 @@ class _CodeLanguageButton extends StatelessWidget {
   }
 }
 
-/// `flutter_markdown_plus` 的 `pre` 元素构建器：交给 [MarkdownCodeBlock] 渲染。
-///
-/// [isBlockElement] 保持 false：`pre` 本来就是包内固定的块级 tag，声明为 true
-/// 会让包内的块级 tag 列表在每次解析时重复追加同一个 tag。
-class MarkdownCodeBlockBuilder extends MarkdownElementBuilder {
-  MarkdownCodeBlockBuilder({required this.textStyle, this.onTap});
-
-  final TextStyle textStyle;
-
-  /// 点按代码块主体的动作（实时预览传「就地编辑」）；为空表示点按复制。
-  final VoidCallback? onTap;
-
-  @override
-  Widget? visitText(md.Text text, TextStyle? preferredStyle) {
-    // 代码正文统一在 visitElementAfterWithContext 里从 element.textContent 取，
-    // 这里再产出一份就会把源码渲染两遍。
-    return null;
-  }
-
-  @override
-  Widget? visitElementAfterWithContext(
-    BuildContext context,
-    md.Element element,
-    TextStyle? preferredStyle,
-    TextStyle? parentStyle,
-  ) {
-    return MarkdownCodeBlock(
-      code: markdownCodeBlockText(element),
-      language: markdownCodeBlockLanguage(element),
-      textStyle: textStyle,
-      onTap: onTap,
-    );
-  }
-}
+// `pre` 元素构建器已移到 `markdown_mermaid_block.dart` 的
+// `MarkdownCodeBlockRouterBuilder`：它按 info string 分流，` ```mermaid `
+// 渲染成图表，其余语言仍交给本文件的 [MarkdownCodeBlock]。

@@ -63,6 +63,14 @@ class EditorStrings {
   /// 目录里的锚点找不到对应标题（可能标题被改名 / 删掉了）。
   static String anchorNotFound(String fragment) => '没找到锚点「$fragment」对应的标题';
 
+  // Mermaid 图表（```mermaid 代码块）
+  static const String mermaidOpenViewer = '查看大图';
+  static const String mermaidEditSource = '编辑源码';
+  static const String mermaidCloseViewer = '关闭';
+
+  /// Mermaid 渲染失败时的提示：保留源码并说明原因，绝不静默丢内容。
+  static String mermaidRenderFailed(String reason) => '图表渲染失败，已显示源码：$reason';
+
   // Markdown 工具条
   static const String toolH1 = '一级标题';
   static const String toolH2 = '二级标题';
