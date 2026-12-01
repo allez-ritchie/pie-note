@@ -4,7 +4,7 @@ publish_to: "none"
 version: 0.1.0+1
 
 environment:
-  sdk: ">=3.7.0 <4.0.0"
+  sdk: ">=3.12.0 <4.0.0"
 
 dependencies:
   flutter:
@@ -24,6 +24,13 @@ dependencies:
   # 围栏代码块的语法高亮：highlight.js v11.9 的 Dart 移植（只用来分词，
   # 结果由自己写的扁平 renderer 转成 TextSpan，见 markdown_code_highlight.dart）
   re_highlight: ^0.0.3
+  # Mermaid 图表渲染（```mermaid 代码块）：mermaid.js 的纯 Dart 移植 +
+  # CustomPainter 后端，不依赖 WebView/网络，见 markdown_mermaid_block.dart。
+  # 注意：它要求 Dart >= 3.12（对应 Flutter 3.50+），别删了版本约束。
+  mermaid_flutter: ^0.5.0
+  # 直接用到 mermaid_core 的 MermaidTheme（主题映射），因此显式声明依赖：
+  # 只经由 mermaid_flutter 的传递依赖 import 会触发 depend_on_referenced_packages。
+  mermaid_core: ^0.5.0
   # Markdown 中的外链跳转浏览器（图片链接不处理）
   url_launcher: ^6.3.3
   cupertino_icons: ^1.0.9
