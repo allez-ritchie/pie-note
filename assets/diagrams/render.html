@@ -53,25 +53,87 @@
       .join('\n');
   }
 
+  // TikZJax 把 TeX 的全部输出（含 `! LaTeX Error: ...` 与 `l.12 ...` 定位行）
+  // 通过 worker 的 console.log 转发出来，编译失败时它只是把 loader 换成一张
+  // 占位图片，自己一个字的错误都不抛。所以这里临时劫持 console.log 收集日志，
+  // 失败时从里面挑出第一条 `!` 错误与 `l.<行号>` 定位，作为真实原因回传给 Dart。
+  // 编译在 Dart 侧是串行排队的，同一时刻只有一个 TikZ 在跑，不会串台。
+  function beginConsoleCapture() {
+    var lines = [];
+    var original = console.log;
+    console.log = function () {
+      var text = Array.prototype.slice
+        .call(arguments)
+        .map(function (part) { return typeof part === 'string' ? part : String(part); })
+        .join(' ');
+      // 一条日志里可能混着多行（worker 是整段转发的）。
+      text.split('\n').forEach(function (line) {
+        if (line.length) lines.push(line);
+      });
+      return original.apply(console, arguments);
+    };
+    return {
+      lines: lines,
+      stop: function () { console.log = original; }
+    };
+  }
+
+  function describeLatexFailure(lines) {
+    var message = '';
+    var lineNumber = '';
+    for (var i = 0; i < lines.length; i++) {
+      if (lines[i].charAt(0) === '!') {
+        message = lines[i].trim();
+        for (var j = i + 1; j < lines.length && j < i + 8; j++) {
+          var match = /^l\.(\d+)\s*(.*)$/.exec(lines[j].trim());
+          if (match) {
+            lineNumber = match[1];
+            break;
+          }
+        }
+        break;
+      }
+    }
+    if (!message) return 'TikZ/LaTeX 编译失败，请检查语法';
+    var reason = 'TikZ/LaTeX 编译失败：' + message.replace(/^!\s*/, '');
+    if (lineNumber) reason += '（第 ' + lineNumber + ' 行）';
+    if (/File `[^']*' not found/i.test(message)) {
+      reason += '；内置 TeX 引擎只带了部分宏包（circuitikz / pgfplots / tikz-cd / amsmath 等），' +
+        '被调用的宏包不在其中，需要改用内置宏包或去掉该 \\usepackage';
+    } else if (/Undefined control sequence/i.test(message)) {
+      reason += '；缺少命令所需的宏包（\\text{} 需要 amsmath，\\mathbb{} 需要 amssymb）';
+    }
+    return reason;
+  }
+
   function renderTikz(id, code) {
     ensureTikz().then(function () {
       var wrap = document.createElement('div');
       wrap.id = 'tz' + (++seq);
       var timeout = null;
+      var capture = beginConsoleCapture();
       var observer = new MutationObserver(function () {
         if (wrap.querySelector('img')) {
+          var reason = describeLatexFailure(capture.lines);
           finish();
-          fail(id, 'TikZ/LaTeX 编译失败，请检查语法');
+          fail(id, reason);
         }
       });
       function finish() {
         if (timeout) { clearTimeout(timeout); timeout = null; }
         observer.disconnect();
+        capture.stop();
         if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
       }
       wrap.addEventListener('tikzjax-load-finished', function () {
         var svg = wrap.querySelector('svg');
-        if (!svg) return;
+        // 没有 SVG 说明引擎既没报错也没产出：必须走完 finish() 把 console.log
+        // 还原，否则后面的渲染会一直往这个捕获缓冲里写。
+        if (!svg) {
+          finish();
+          fail(id, 'TikZ 引擎没有输出 SVG');
+          return;
+        }
         var output = svg.outerHTML;
         finish();
         post(id, true, output, '');
@@ -79,13 +141,17 @@
       observer.observe(wrap, { childList: true, subtree: true });
       var script = document.createElement('script');
       script.type = 'text/tikz';
+      // 打开 TeX 日志转发：关掉的话 worker 的日志根本到不了这里，失败只能
+      // 报一句没有信息量的「请检查语法」。
+      script.dataset.showConsole = 'true';
       script.textContent = tidyTikz(code);
       wrap.appendChild(script);
       stage.appendChild(wrap);
+      // 比 Dart 侧的 180 秒稍短，保证超时提示由这里给出，页面不会先被 Dart 判死。
       timeout = setTimeout(function () {
         finish();
-        fail(id, 'TikZ 渲染超时（120 秒）');
-      }, 120000);
+        fail(id, 'TikZ 渲染超时（170 秒）');
+      }, 170000);
     }).catch(function (error) {
       fail(id, error && error.message ? error.message : error);
     });
