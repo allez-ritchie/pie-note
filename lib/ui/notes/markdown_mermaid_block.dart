@@ -9,8 +9,11 @@ import 'package:mermaid_core/mermaid_core.dart' as core;
 import 'package:mermaid_flutter/mermaid_flutter.dart';
 
 import '../common/strings.dart';
+import 'diagram.dart';
 import 'editor_strings.dart';
 import 'markdown_code_block.dart';
+import 'markdown_diagram_block.dart';
+import 'markdown_math.dart';
 
 /// ` ```mermaid ` 围栏代码块渲染成图表（而不是一段等宽源码）。
 ///
@@ -555,6 +558,29 @@ class MarkdownCodeBlockRouterBuilder extends MarkdownElementBuilder {
         onTap: onTapCodeBlock,
       );
     }
+    if (isMathLanguage(language)) {
+      return MarkdownMathBlock(
+        tex: markdownCodeBlockText(element),
+        language: _mathLanguageLabel(language),
+        onTap: onTapCodeBlock,
+      );
+    }
+    if (isTikzLanguage(language)) {
+      return MarkdownDiagramBlock(
+        kind: DiagramKind.tikz,
+        code: markdownCodeBlockText(element),
+        textStyle: textStyle,
+        onTap: onTapCodeBlock,
+      );
+    }
+    if (isWaveDromLanguage(language)) {
+      return MarkdownDiagramBlock(
+        kind: DiagramKind.wavedrom,
+        code: markdownCodeBlockText(element),
+        textStyle: textStyle,
+        onTap: onTapCodeBlock,
+      );
+    }
     return MarkdownCodeBlock(
       code: markdownCodeBlockText(element),
       language: language,
@@ -562,6 +588,12 @@ class MarkdownCodeBlockRouterBuilder extends MarkdownElementBuilder {
       onTap: onTapCodeBlock,
     );
   }
+}
+
+/// 公式代码块角标：去掉个别编辑器带进来的花括号。
+String _mathLanguageLabel(String language) {
+  final normalized = language.trim().toLowerCase();
+  return normalized.replaceAll('{', '').replaceAll('}', '');
 }
 
 /// info string 里的语言是不是 Mermaid。
