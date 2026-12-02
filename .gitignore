@@ -27,6 +27,9 @@ keystore.properties
 .desktop-deps/
 dist/
 
+# 桌面端（Windows）本地工具缓存，由 scripts/build_windows.ps1 生成（nuget.exe）
+.tools/
+
 # IDE
 .idea/
 .vscode/

@@ -32,6 +32,12 @@ set(CMAKE_CXX_FLAGS_PROFILE "${CMAKE_CXX_FLAGS_RELEASE}")
 # Use Unicode for all projects.
 add_definitions(-DUNICODE -D_UNICODE)
 
+# 源码一律按 UTF-8 解析：`APPLY_STANDARD_SETTINGS` 对插件打开了 `/W4 /WX`，
+# 而中文代码页（936）下任何非 ASCII 字符都会触发 C4819，被 `/WX` 升级成编译错误。
+# 我们自己的 runner 已在 runner/CMakeLists.txt 里单独加过，这里覆盖插件目标
+# （例如 quickjs_engine 的 windows/quickjs_engine_plugin.cpp 注释里带非 ASCII 字符）。
+add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>")
+
 # Compilation settings that should be applied to most targets.
 #
 # Be cautious about adding new options here, as plugins use this function by
