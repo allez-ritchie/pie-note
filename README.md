@@ -44,6 +44,8 @@ PieNote 是一个 **Markdown 笔记客户端**（Android + Linux/Windows 桌面�
 | 实时预览 | 渲染态直接编辑：点按段落，该段就地变成无边框源码输入框（只剩源码本身），支持工具条；点按别处自动收起；桌面端按住左键向上/向下拖出输入框可跨多个段落连续选中 Markdown 源码 |
 | 阅读预览 | 标题/代码块/表格/引用/列表渲染；`[[双链]]` 点击跳转；外链交给系统浏览器；任务复选框可勾选；代码块可点按复制；正文可跨段落、跨小节连续选择并一次复制 |
 | 代码块 | 围栏代码块按语法高亮（40 余种常用语言，未收录的语言与纯文本退回单色），等宽铺满正文，右上角显示语言角标；点角标（或只读场景点整块）复制代码，角标就地变「已复制」；横向滚动看超长行 |
+| LaTeX 公式 | 行内 `$...$` 与块级 `$$...$$` 就地排版成公式（`flutter_math_fork`，纯 Dart，不联网）；` ```math ` / ` ```latex ` 代码块按块级公式渲染，带语言角标与复制按钮；解析失败保留源码并说明原因 |
+| TikZ / WaveDrom 图表 | ` ```tikz ` 用 TikZJax（TeX → WASM → SVG）编译，` ```wavedrom ` 用 WaveDrom 画数字时序图；两者在一个不可见的 WebView 里串行编译，产物做内存 + 磁盘缓存（同一源码 + 主题只编译一次），浅色/深色主题自动跟随，可「查看大图」缩放，失败退回源码 + 原因 |
 | 大纲 | 按 ATX 标题生成层级大纲（跳过代码块）；点标题在三种视图里跳转，编辑时跟随光标、阅读时跟随滚动高亮当前标题；有子标题的条目可单独折叠（箭头随状态旋转），标题栏的图标按钮可一键「全部折叠 / 全部展开」；宽 ≥ 1080 为右侧侧栏（侧栏宽度可拖拽调整、双击恢复默认），否则为底部面板 |
 | 搜索 | 调用后端 `/api/search`，支持文本 / 语义检索、按笔记本限定范围、防抖搜索 |
 | 来源 | 列表 + 处理状态胶囊（自动轮询）、添加链接/文本/文件来源、正文与洞见详情、重命名/删除/失败重试、可选向量化 |
@@ -60,6 +62,10 @@ PieNote 是一个 **Markdown 笔记客户端**（Android + Linux/Windows 桌面�
 - `http` 网络请求，统一 Bearer 鉴权与错误映射
 - `flutter_secure_storage`（Android Keystore / Linux 系统密钥环 / Windows 凭据管理器）保存密码，`shared_preferences` 保存地址与主题
 - `flutter_markdown_plus` 渲染 Markdown，`url_launcher` 打开外链，`file_selector` 选择本地文件作为来源
+- `flutter_math_fork` 排版 LaTeX 公式（纯 Dart，不依赖 WebView / 网络）
+- `flutter_inappwebview` 提供常驻无头 WebView 编译 TikZ / WaveDrom，`full_svg_flutter` 渲染
+  产物 SVG（含 `<text>` 与 `@font-face`，官方 `flutter_svg` 不支持文本），
+  `crypto` 生成缓存键、`path_provider` + `path` 落磁盘缓存
 
 ## 后端 API 约定
 
@@ -157,12 +163,17 @@ lib/
     ├── home/                # 多标签工作区外壳（标签条 / 悬浮工具栏 / 标签总览 / 导航入口）
     ├── notebooks/           # 笔记本列表、笔记列表
     ├── notes/               # 编辑器三视图、实时预览、大纲、Markdown 预览/分块/任务勾选
+    │                        #   公式（markdown_math.dart）、Mermaid、TikZ / WaveDrom 图表
+    │                        #   （diagram*.dart + markdown_diagram_block.dart）
     ├── search/              # 搜索
     ├── sources/             # 来源：列表 / 添加（链接·文本·文件）/ 详情与洞见
     ├── chat/                # 与笔记本对话：会话、上下文、模型、消息流
     ├── settings/            # 设置
     ├── common/              # 通用文案/组件/跳转/格式化
     └── theme/               # Material 3 主题
+assets/
+└── diagrams/               # TikZ / WaveDrom 的离线运行时：TikZJax、WaveDrom、JSON5、
+                            #   Computer Modern 字体（@font-face）、render.html 与许可说明
 ```
 
 ## 响应式与桌面端
@@ -232,6 +243,20 @@ Windows 的 `app_icon.ico`，以及桌面窗口图标与配置页 Logo 用的
 - 代码块不做折叠：超长代码块由正文滚动区滚动，超宽行在代码块内部横向滚动；
   语法高亮只收录 40 余种常用语言（在 `markdown_code_highlight.dart` 里），其余语言按
   纯文本渲染；超过 20000 字符的代码块不分词（直接单色显示），避免滑动时卡顿；
+- **公式**：只支持 `flutter_math_fork` 覆盖的 TeX 子集（KaTeX 风格），不支持的宏会显示
+  「公式渲染失败，已显示源码：…」并保留原文；行内 `$...$` 不跨行、必须成对，
+  `$5` / `$1,000` 这类金额不会被误当成公式；`\$` 是转义；公式里的 Markdown 标记不再二次解析；
+- **TikZ / WaveDrom 依赖 WebView**：`flutter_inappwebview` 官方实现只有
+  Android / Windows，**Linux 桌面端会退化为「源码 + 当前平台暂不支持」提示**
+  （公式与 Mermaid 不受影响）。首次渲染 TikZ 要加载 TeX 引擎（约十几秒，界面上有提示），
+  之后引擎常驻、同源码 + 主题直接命中缓存；缓存放在应用支持目录的 `diagram_cache/`
+  （内存 24 条 / 6 MB，磁盘 96 个文件 / 64 MB，超限按修改时间淘汰）；
+- **TikZ 的字体**：TikZJax 输出的是 `<text font-family="cmr10">` 这类文本节点，
+  必须把 `assets/diagrams/fonts.css` 里用到的 Computer Modern `@font-face` 注入 SVG，
+  由 `full_svg_flutter` 通过 `FontLoader` 注册后才会画出正确字形；正文字形缺失时表现为
+  空白方块而不是报错；
+- **图表不参与正文选区**：阅读视图里长按拖选不会选到图内文字（与代码块一致），
+  正文里也无法点击图内节点跳转；
 - 不做离线缓存与冲突合并：后端是唯一数据源，后保存者覆盖先保存者；
 - 对话不是流式的：后端 `/api/chat/execute` 同步返回完整回答，等待期间只显示「AI 正在回答…」；
 - AI 能力全部由后端承担：本 App 不内置模型配置/密钥，模型选择只是把 `model:<id>`

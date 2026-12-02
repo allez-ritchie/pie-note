@@ -33,6 +33,11 @@
 等非敏感配置，状态管理用 `flutter_riverpod`，Markdown 渲染用 `flutter_markdown_plus`，
 直接读 Markdown AST（自定义围栏代码块构建器）用 `markdown`，围栏代码块语法高亮用 `re_highlight`，
 ` ```mermaid ` 代码块用 `mermaid_flutter`（+ 直接用到的 `mermaid_core`）渲染成图表，
+LaTeX 公式（`$...$` / `$$...$$` / ` ```math `）用 `flutter_math_fork` 排版（纯 Dart，不联网），
+` ```tikz ` / ` ```wavedrom ` 代码块用 `flutter_inappwebview` 的常驻无头 WebView
+（TikZJax / WaveDrom 运行时全部离线放在 `assets/diagrams/`）编译成 SVG，再用
+`full_svg_flutter` 渲染（支持 `<text>` 与 `@font-face`，官方 `flutter_svg` 不支持），
+产物按 `SHA-256(源码 + 主题)` 落缓存（`crypto` / `path_provider` / `path`），
 选择本地文件上传来源用 `file_selector`。
 
 > 本 App 的定位是**客户端**：不做离线笔记同步/冲突合并，不做本地数据库镜像。
@@ -194,6 +199,13 @@ multipart/form-data**（`/api/sources/json` 是只支持文本的 legacy 端点�
 | `lib/ui/notes/markdown_code_block.dart` | 围栏代码块渲染：右上角语言角标 + 点按复制、等宽铺满正文、超宽行内部横向滚动；正文交给 `markdown_code_highlight.dart` 上色。 |
 | `lib/ui/notes/markdown_mermaid_block.dart` | ` ```mermaid ` 围栏代码块渲染成图表：`pre` 构建器按 info string 分流、主题映射（`mermaidThemeFrom`）、按正文宽度等比缩放（缩到 0.55 为止，再宽就内部横向滚动）、复制源码、「查看大图」可缩放弹窗、解析失败退回源码 + 原因，以及按 `(源码, 主题)` 的 LRU 场景缓存。 |
 | `lib/ui/notes/markdown_code_highlight.dart` | 围栏代码块的语法高亮：`re_highlight`（highlight.js v11.9 移植）分词 + 自写扁平 `TextSpan` 渲染器、内语言表、浅/深两套对比度校验过的配色、按代码内容做的 LRU 缓存。 |
+| `lib/ui/notes/markdown_math.dart` | LaTeX 公式：`MathInlineSyntax`（行内 `$...$`，排除 `$$` 与金额）/ `MathBlockSyntax`（块级 `$$...$$`，只认行首）两个自定义语法 + 行内 `WidgetSpan` 构建器 + 带语言角标与复制按钮的 `MarkdownMathBlock`；`isMathLanguage` 认 `math` / `latex` / `tex` / `katex`。 |
+| `lib/ui/notes/diagram.dart` | TikZ / WaveDrom 的类型定义与能力探测：`DiagramKind`、info string 判定（`isTikzLanguage` / `isWaveDromLanguage`）、`isDiagramEngineSupported`（只有 Android / Windows 有 WebView）、`DiagramRenderException`。 |
+| `lib/ui/notes/diagram_web_engine.dart` | 常驻无头 WebView 编译器：`InAppLocalhostServer` 托管 `assets/diagrams/`、`HeadlessInAppWebView` 加载 `render.html`、请求串行队列、JS 回调 → `_DiagramResult`（**错误也用值传递**，不用 `completeError`，见该文件注释）。 |
+| `lib/ui/notes/diagram_svg.dart` | SVG 后处理纯函数：`parseSvgDimensions` / `parseSvgLength`（pt→px）、`svgFontFamilies`、`injectSvgFontFaces`、`recolorTikzSvg`（只换纯黑纯白）、`colorToSvgHex`、`diagramScaleForWidth`（下限 0.55）。 |
+| `lib/ui/notes/diagram_cache.dart` | 图表 SVG 的两级缓存：`SHA-256(版本\|类型\|主题\|源码)` 作键，内存 LRU（24 条 / 6 MB）+ 磁盘（96 个 / 64 MB）。 |
+| `lib/ui/notes/diagram_renderer.dart` | 图表渲染门面：缓存 → 引擎编译 → TikZ 注入 `@font-face` + 按主题反色 → 回写缓存；同键并发请求共享同一个 Future。 |
+| `lib/ui/notes/markdown_diagram_block.dart` | TikZ / WaveDrom 代码块的 widget：渲染中 / 平台不支持 / 失败三种退化状态、`full_svg_flutter` 绘制、按正文宽度缩放再横向滚动、「查看大图」`InteractiveViewer` 弹窗。 |
 | `lib/ui/notes/markdown_outline.dart` | 大纲纯函数：ATX 标题解析（跳过围栏代码块）、当前标题定位、按标题分节、父子关系与折叠可见性（`headingHasChildren` / `headingAncestorIndexes` / `visibleOutlineHeadings` / `collapsibleHeadingIndexes`），以及正文目录锚点解析（`decodeAnchorFragment` / `findHeadingByAnchor`）。 |
 | `lib/ui/notes/notes_outline_panel.dart` | 大纲面板：宽窗口右侧侧栏 / 窄窗口底部面板，点标题回调跳转；自带折叠状态（单个标题 + 全部折叠/展开）。 |
 | `lib/ui/notes/markdown_toolbar.dart` / `markdown_actions.dart` | Markdown 快捷工具条及其纯文本编辑操作（源码/段落共用）。 |
@@ -442,6 +454,22 @@ pwsh -File scripts/build_windows.ps1 -Bundle       # 额外归档 dist/pie-note-
    宽窗口下双栏/侧边栏生效，把窗口拖窄到 420 附近自动退回悬浮工具栏 + 单栏；
    编辑器 `Ctrl+S` 保存成功并提示（Windows 上悬浮工具栏/双栏断点与 Linux 完全一致，
    因为两边都只读 Flutter 的可用宽高）。
+13. 公式验证点：写 `质能方程 $E=mc^2$` 后两侧文字与公式在同一行、不硬折行；
+    `$$ ... $$`（单行或独占多行）渲染成居中公式块，右上角角标是 `latex`、旁边有复制按钮；
+    ` ```math ` / ` ```latex ` 代码块同样渲染成公式块；`$5` / `$1,000` 这类金额保持普通文本；
+    公式里写 Markdown（`$a*b*c$`）不会被二次解析；把公式写成非法（如 `$$\frac{a}{$$`）时
+    出现「公式渲染失败，已显示源码：…」并保留原文，不崩溃；
+    实时预览里点公式主体展开该段源码，阅读视图里不改变选中态。
+14. TikZ / WaveDrom 验证点（**必须用 Android 模拟器或 Windows**，Linux 桌面端没有 WebView）：
+    含 ` ```tikz ` 的笔记首次渲染会显示「正在渲染 TikZ…（可能需要十几秒）」，之后出现图表；
+    图表块右上角有「查看大图」与「复制代码」，点「查看大图」弹出可缩放/平移的弹窗；
+    文字是真正的字形（Computer Modern），不是空白方块或占位符；
+    同一段源码切到深色主题后会重新编译成深色版本（不是沿用浅色缓存）；
+    把源码改坏后立刻显示「图表渲染失败，已显示源码：…」而不是停在上一张旧图上；
+    含 ` ```wavedrom ` 的笔记渲染出波形与信号名（JSON5 允许无引号键名与尾逗号）；
+    Linux 桌面端打开同样笔记时显示源码 + 「当前平台暂不支持该图表渲染」提示，且不崩溃；
+    图表编译走 `integration_test/diagram_engine_test.dart`：
+    `flutter test integration_test/diagram_engine_test.dart -d emulator-5554`。
 
 ---
 
@@ -628,6 +656,46 @@ build(android): 放行局域网明文 HTTP 后端地址
   - 已知限制：图表**不参与**正文选区（阅读视图里长按拖选不会选到图内文字，与
     代码块一致）；正文里无法点击图内节点做跳转（`onNodeTap` 未接线）。
 - **不做离线编辑**：断网时列表与笔记读取失败会提示错误，不提供本地缓存兜底。
+- **LaTeX 公式**：用 `flutter_math_fork`（KaTeX 排版规则的纯 Dart 移植 + CustomPainter
+  绘制），**不依赖 WebView、不联网**，Android / Linux / Windows 行为一致。
+  - 识别的写法：行内 `$...$`（同一行内必须成对，`$` 前不能是反斜杠、`$$` 不算行内）、
+    块级 `$$...$$`（只认行首，允许 ` {0,3}$` 缩进；同行闭合后必须只剩空白，否则当普通文本）、
+    以及 ` ```math ` / ` ```latex ` / ` ```tex ` / ` ```katex ` 围栏代码块（也兼容 `{math}`）。
+  - 金额不会被误判：`$5`、`$1,000`、`$3.50` 这类「`$` 后面紧跟数字且闭合适配」的文本
+    保持原文（`_looksLikeCurrency`，正则 `^\d[\d\s,.]*$`）；`\$` 是转义、不开启公式。
+  - 公式内的 Markdown 标记不二次解析（`$a*b*c$` 里的 `*` 不会被当成强调）。
+  - 排版失败**不静默**：显示「公式渲染失败，已显示源码：…」并保留源码（原因截断 160 字）；
+    未闭合的 `$$` 容忍到文末、渲染成块级公式，不吞掉后面的正文。
+  - 行内公式用 `WidgetSpan` 包在 `Text.rich` 里，才能与前后文字同段换行；
+    块级错误态**不要**用 `crossAxisAlignment: stretch` 或 `Expanded`——外层是横向滚动容器
+    （无界宽度），会抛 `BoxConstraints forces an infinite width`。用 `MainAxisSize.min`。
+- **TikZ / WaveDrom 图表**：` ```tikz ` 走 TikZJax（TeX 引擎编译成 WASM，再输出 SVG），
+  ` ```wavedrom ` 走 WaveDrom（JSON5 波形描述 → SVG）。两者都在**同一个常驻无头
+  `HeadlessInAppWebView`** 里编译，静态资源由 `InAppLocalhostServer` 从
+  `assets/diagrams/` 托管（离线、不联网、不写临时文件）。
+  - **平台限制**：`flutter_inappwebview` 官方只有 Android / Windows 实现，
+    **Linux 桌面端没有 WebView**（`isDiagramEngineSupported` 为 false），
+    此时渲染源码 + 「当前平台暂不支持该图表渲染」提示。不要把这条退化路径删掉。
+  - 只认 info string：TikZ 认 `tikz` / `{tikz}`，WaveDrom 认 `wavedrom` / `{wavedrom}` /
+    `wave` / `{wave}` / `wavedrom-json`（大小写不敏感）；不认识的标记按普通代码块渲染。
+  - **编译结果必须走值传递，不要 `Completer.completeError`**：JS 回调跑在平台通道的
+    zone 上，`completeError` 会被额外当成未捕获异步错误上报（真机上日志多一条 Unhandled
+    Exception，`testWidgets` 里直接判失败）。见 `_DiagramResult`。
+  - **并发去重要用「块体不返回值」的 then**：`future.then((_) { _inflight.remove(key); }, ...)`。
+    写成 `whenComplete(...)` 或 `then((_) => _inflight.remove(key))` 都会把失败的 Future
+    重新接到返回链上，让错误变成「无人监听的异步异常」。
+  - 首次编译 TikZ 要加载 TeX 引擎（十几秒，界面显示「首次渲染 TikZ 需要加载 TeX 引擎…」），
+    之后引擎常驻；**同一源码 + 主题**二次渲染直接命中缓存（实测 1–2ms）。
+  - 缓存键是 `SHA-256(版本|类型|主题|源码)`（`DiagramSvgCache.keyFor`）；
+    TikZ 的主题键包含前景/背景色（反色后产物不同），WaveDrom 只区分浅色/深色。
+    内存 LRU 24 条 / 6 MB，磁盘 96 个文件 / 64 MB，按修改时间淘汰。
+  - TikZ 的 SVG 里文字是 `<text font-family="cmr10">` 这类节点，**必须**把
+    `assets/diagrams/fonts.css` 里对应的 Computer Modern `@font-face` 注入 SVG
+    （`injectSvgFontFaces`），由 `full_svg_flutter` 注册字体后才会画出真字形；
+    不要换成官方 `flutter_svg`（不支持 `<text>`，字全丢）。
+  - 失败**不静默**：显示「图表渲染失败，已显示源码：…」并保留源码，同时隐藏「查看大图」。
+  - 已知限制：图表不参与正文选区；图内节点不可点击跳转；
+    WaveDrom 的 JSON5 解析失败信息来自 json5.js，原文透出。
 - **不做冲突合并**：同一笔记被多处同时修改时，后保存的覆盖先保存的。
 - **AI 能力全部由后端承担**：本 App 只调用 Open Notebook 的
   `/api/chat/*`（笔记本对话）与 `/api/sources/*`（来源处理 / 洞见 / 向量化），
