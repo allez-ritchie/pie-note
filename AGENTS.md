@@ -678,6 +678,15 @@ build(android): 放行局域网明文 HTTP 后端地址
     此时渲染源码 + 「当前平台暂不支持该图表渲染」提示。不要把这条退化路径删掉。
   - 只认 info string：TikZ 认 `tikz` / `{tikz}`，WaveDrom 认 `wavedrom` / `{wavedrom}` /
     `wave` / `{wave}` / `wavedrom-json`（大小写不敏感）；不认识的标记按普通代码块渲染。
+  - **TikZ 源码允许三种写法**（`normalizeTikzSource` 统一补齐）：裸图形命令
+    （`\draw ...;` 会被补上 `tikzpicture` + `document`）、只有 `\begin{tikzpicture}`
+    环境（补 `document`）、完整文档（原样透传）。TikZJax 内部固定执行
+    `\input input.tex \end`，只会编译完整文档，所以补齐必须发生在引擎侧，
+    不要要求用户自己写 `\documentclass`。
+  - **WaveDrom 的底图是硬编码白矩形**（`wavedrom.min.js` 里的 `style="...fill:white"`），
+    深色皮肤只把文字改白，不处理就是白底白字。`recolorWaveDromBackground` 只换第一个
+    白色 `rect` 的底色，图内其它白色填充（波形块、图例）保持原样；换主题必须重新编译，
+    缓存键因此也带背景色。
   - **编译结果必须走值传递，不要 `Completer.completeError`**：JS 回调跑在平台通道的
     zone 上，`completeError` 会被额外当成未捕获异步错误上报（真机上日志多一条 Unhandled
     Exception，`testWidgets` 里直接判失败）。见 `_DiagramResult`。
@@ -687,7 +696,7 @@ build(android): 放行局域网明文 HTTP 后端地址
   - 首次编译 TikZ 要加载 TeX 引擎（十几秒，界面显示「首次渲染 TikZ 需要加载 TeX 引擎…」），
     之后引擎常驻；**同一源码 + 主题**二次渲染直接命中缓存（实测 1–2ms）。
   - 缓存键是 `SHA-256(版本|类型|主题|源码)`（`DiagramSvgCache.keyFor`）；
-    TikZ 的主题键包含前景/背景色（反色后产物不同），WaveDrom 只区分浅色/深色。
+    TikZ 的主题键包含前景 / 背景色，WaveDrom 包含背景色（两者都把颜色烘焙进产物）。
     内存 LRU 24 条 / 6 MB，磁盘 96 个文件 / 64 MB，按修改时间淘汰。
   - TikZ 的 SVG 里文字是 `<text font-family="cmr10">` 这类节点，**必须**把
     `assets/diagrams/fonts.css` 里对应的 Computer Modern `@font-face` 注入 SVG
