@@ -9,6 +9,7 @@ import '../common/navigation.dart';
 import '../home/workspace_navigator.dart';
 import 'editor_strings.dart';
 import 'markdown_code_block.dart';
+import 'markdown_math.dart';
 import 'markdown_mermaid_block.dart';
 import 'markdown_outline.dart';
 import 'markdown_table.dart';
@@ -157,7 +158,19 @@ class MarkdownView extends ConsumerWidget {
           textStyle: markdownCodeBlockTextStyle(theme),
           onTapCodeBlock: onTapCodeBlock,
         ),
+        // 行内 `$...$`：返回 WidgetSpan，随正文一起排版。
+        // 实时预览里点公式等同于点这一段文字（就地展开源码）。
+        kMathInlineTag: MarkdownMathInlineBuilder(
+          textStyle: styleSheet.p,
+          onTap: onTapText,
+        ),
+        // 块级 `$$...$$`：居中公式块。
+        kMathBlockTag: MarkdownMathBlockBuilder(onTap: onTapCodeBlock),
       },
+      // 自定义语法必须显式注册：flutter_markdown_plus 的 GitHub 扩展集
+      // 不包含数学公式。
+      inlineSyntaxes: [MathInlineSyntax()],
+      blockSyntaxes: [MathBlockSyntax()],
     );
   }
 

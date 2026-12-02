@@ -71,6 +71,23 @@ class EditorStrings {
   /// Mermaid 渲染失败时的提示：保留源码并说明原因，绝不静默丢内容。
   static String mermaidRenderFailed(String reason) => '图表渲染失败，已显示源码：$reason';
 
+  // LaTeX 公式（`$...$` / `$$...$$` / ```math）
+  /// 公式解析失败时的提示：保留源码并说明原因，绝不静默丢内容。
+  static String mathRenderFailed(String reason) => '公式渲染失败，已显示源码：$reason';
+
+  // TikZ / WaveDrom（后台无头 WebView 编译）
+  static const String diagramRendering = '正在渲染…';
+  static const String diagramFirstTikz = '首次渲染 TikZ 需要加载 TeX 引擎，可能需要十几秒…';
+  static const String diagramOpenViewer = '查看大图';
+  static const String diagramEditSource = '编辑源码';
+  static const String diagramCloseViewer = '关闭';
+  static const String diagramRetry = '重试';
+  static const String diagramUnsupportedPlatform =
+      '当前平台暂不支持该图表渲染（需要 Android 或 Windows 的 WebView），已显示源码。';
+
+  /// 图表编译失败：保留源码并说明原因。
+  static String diagramRenderFailed(String reason) => '图表渲染失败，已显示源码：$reason';
+
   // Markdown 工具条
   static const String toolH1 = '一级标题';
   static const String toolH2 = '二级标题';
