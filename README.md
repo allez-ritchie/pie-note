@@ -251,6 +251,9 @@ Windows 的 `app_icon.ico`，以及桌面窗口图标与配置页 Logo 用的
   （公式与 Mermaid 不受影响）。首次渲染 TikZ 要加载 TeX 引擎（约十几秒，界面上有提示），
   之后引擎常驻、同源码 + 主题直接命中缓存；缓存放在应用支持目录的 `diagram_cache/`
   （内存 24 条 / 6 MB，磁盘 96 个文件 / 64 MB，超限按修改时间淘汰）；
+- **TikZ 源码可以只写图形命令**：` ```tikz ` 里直接写 `\draw ...;` / `\node ...;`
+  即可，也可以只写 `tikzpicture` 环境，客户端会自动补齐 `document` 结构
+  （TikZJax 只会编译完整文档，这一步是引擎侧补的，不需要自己写 `\documentclass`）；
 - **TikZ 的字体**：TikZJax 输出的是 `<text font-family="cmr10">` 这类文本节点，
   必须把 `assets/diagrams/fonts.css` 里用到的 Computer Modern `@font-face` 注入 SVG，
   由 `full_svg_flutter` 通过 `FontLoader` 注册后才会画出正确字形；正文字形缺失时表现为
