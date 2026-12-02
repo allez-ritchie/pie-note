@@ -90,6 +90,13 @@ class DiagramRenderer {
         foreground: theme.colorScheme.onSurface,
         background: theme.colorScheme.surfaceContainerHighest,
       );
+    } else {
+      // WaveDrom 的画布底色是硬编码的白色矩形，深色皮肤只把文字变白，
+      // 不替换就会「白底白字」。这里统一换成当前主题的图表底色。
+      svg = recolorWaveDromBackground(
+        svg,
+        background: theme.colorScheme.surfaceContainerHighest,
+      );
     }
 
     await _cache.write(key, svg);
@@ -99,8 +106,10 @@ class DiagramRenderer {
   String _themeKey(DiagramKind kind, ThemeData theme) {
     final dark = theme.brightness == Brightness.dark;
     final mode = dark ? 'dark' : 'light';
-    if (kind != DiagramKind.tikz) return mode;
-    return '$mode|${colorToSvgHex(theme.colorScheme.onSurface)}|'
-        '${colorToSvgHex(theme.colorScheme.surfaceContainerHighest)}';
+    final background = colorToSvgHex(theme.colorScheme.surfaceContainerHighest);
+    // 两种图表都把颜色烘焙进了 SVG：TikZ 换前景 + 背景，WaveDrom 只换背景，
+    // 因此缓存键必须带上实际颜色，否则换主题后会拿到旧配色的产物。
+    if (kind != DiagramKind.tikz) return '$mode|$background';
+    return '$mode|${colorToSvgHex(theme.colorScheme.onSurface)}|$background';
   }
 }

@@ -103,4 +103,45 @@ void main() {
     expect(diagramScaleForWidth(6000, 300), 0.55);
     expect(diagramScaleForWidth(0, 300), 1);
   });
+
+  group('WaveDrom 背景替换', () {
+    test('只换第一个白色底矩形，保留其它白色填充', () {
+      const svg =
+          '<svg><g><rect width="320" height="60" '
+          'style="stroke:none;fill:white"/></g>'
+          '<rect width="10" height="10" style="stroke:none;fill:white"/>'
+          '<path fill="white"/></svg>';
+      final result = recolorWaveDromBackground(
+        svg,
+        background: const Color(0xFF202020),
+      );
+      expect(result, contains('style="stroke:none;fill:#202020"'));
+      // 第二个 rect 与 path 保持不变
+      expect(
+        RegExp(r'fill:white').allMatches(result).length,
+        1,
+      );
+      expect(result, contains('<path fill="white"/>'));
+    });
+
+    test('支持 #fff 与 #ffffff 写法', () {
+      for (final variant in ['#fff', '#FFFFFF']) {
+        final svg =
+            '<svg><rect style="stroke:none;fill:$variant"/></svg>';
+        final result = recolorWaveDromBackground(
+          svg,
+          background: const Color(0xFF123456),
+        );
+        expect(result, contains('fill:#123456'), reason: variant);
+      }
+    });
+
+    test('没有白色底矩形时原样返回', () {
+      const svg = '<svg><path stroke="#000"/></svg>';
+      expect(
+        recolorWaveDromBackground(svg, background: const Color(0xFF202020)),
+        svg,
+      );
+    });
+  });
 }

@@ -64,6 +64,12 @@ class DiagramWebEngine {
         throw DiagramRenderException('图表引擎尚未就绪');
       }
 
+      // TikZJax 只编译完整 LaTeX 文档，用户写在笔记里的往往是裸图形命令或
+      // 只有 tikzpicture 环境；这里统一补齐，避免把「写法不完整」误报成语法错误。
+      final payload = kind == DiagramKind.tikz
+          ? normalizeTikzSource(source)
+          : source;
+
       final id = ++_nextRequestId;
       final completer = Completer<_DiagramResult>();
       _pending[id] = completer;
@@ -79,7 +85,7 @@ class DiagramWebEngine {
 
       final script =
           'window.PieNoteDiagrams.render('
-          '$id, ${jsonEncode(kind.id)}, ${jsonEncode(source)}, '
+          '$id, ${jsonEncode(kind.id)}, ${jsonEncode(payload)}, '
           '${dark ? 'true' : 'false'});';
       try {
         await controller.evaluateJavascript(source: script);

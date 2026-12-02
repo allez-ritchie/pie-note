@@ -229,6 +229,42 @@ String colorToSvgHex(Color color) {
   return '#${rgb.toRadixString(16).padLeft(6, '0')}';
 }
 
+/// 把 WaveDrom / TikZ 图表的背景替换成主题背景色。
+///
+/// 两边的背景来源不同，要分别处理：
+///
+/// - **WaveDrom** 在 `wavedrom.min.js` 里把画布底色**硬编码**成
+///   `style="stroke:none;fill:white"` 的 `<rect>`（见 `fill:white`），深色皮肤
+///   只把文字改成白色，于是深色主题下会变成「白底白字」，整块不可读；
+/// - **TikZJax** 默认没有背景（透明），深色主题下反色后黑线变浅色即可，无需改。
+///
+/// 因此这里只处理 WaveDrom 的底色矩形：把第一个 `fill:white` / `fill:#fff` /
+/// `fill:white` 的 `rect` 底色换成 [background]，其余元素不动（波形里的白色
+/// 填充块等仍保持原样，避免破坏图例语义）。
+String recolorWaveDromBackground(String svg, {required Color background}) {
+  final bg = colorToSvgHex(background);
+  final pattern = RegExp(
+    r'''(<rect\b[^>]*?style\s*=\s*)(["'])([^"']*\bfill\s*:\s*(?:white|#fff(?:fff)?)\b[^"']*)\2''',
+    caseSensitive: false,
+  );
+  var replaced = false;
+  return svg.replaceAllMapped(pattern, (match) {
+    // 只改第一个：WaveDrom 的画布底色永远是第一个 rect。
+    if (replaced) return match.group(0)!;
+    replaced = true;
+    final style = match
+        .group(3)!
+        .replaceAll(
+          RegExp(
+            r'fill\s*:\s*(?:white|#fff(?:fff)?)',
+            caseSensitive: false,
+          ),
+          'fill:$bg',
+        );
+    return '${match.group(1)}${match.group(2)}$style${match.group(2)}';
+  });
+}
+
 /// 把自然尺寸等比压进 [maxWidth]；缩得比 [minScale] 还小就返回 [minScale]，
 /// 由调用方改为横向滚动，避免字小到不可读。
 double diagramScaleForWidth(
