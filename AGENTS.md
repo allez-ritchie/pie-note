@@ -352,6 +352,17 @@ pwsh -File scripts/build_windows.ps1 -Bundle       # 额外归档 dist/pie-note-
 - 工程目录 `windows/`（`flutter create --platforms=windows` 生成，已纳入版本管理）。
 - 前置：Visual Studio 2022 的「使用 C++ 的桌面开发」工作负载（MSVC v143 + Windows 10/11 SDK）。
   `cmake` / `ninja` 用 VS 自带的即可（`flutter doctor -v` 的 Visual Studio 一项应为 ✓）；
+- **NuGet**：`flutter_inappwebview_windows` 的 CMake 在构建期会执行
+  `nuget install Microsoft.Windows.ImplementationLibrary / Microsoft.Web.WebView2 / nlohmann.json`
+  到 `build/windows/x64/packages`。缺 nuget.exe 时 CMake 只打一条
+  `Nuget is not installed!` 的 NOTICE，直到 MSBuild 阶段才失败
+  （`NUGET-NOTFOUND ... 已退出，代码为 9009` / `MSB3073`）。
+  `scripts/build_windows.ps1` 会自动准备：优先用 PATH 上的 `nuget`，否则用
+  `.tools/nuget/nuget.exe`（已 gitignore，首次构建自动下载并注入 PATH，
+  这样 CMake 的 `find_program(NUGET nuget)` 才能命中）。
+  注意 `find_program` 的结果会被缓存进 `build/windows/x64/CMakeCache.txt`，
+  之前没装 NuGet 时留下的是 `NUGET:FILEPATH=NUGET-NOTFOUND`，光改 PATH 不会重新探测，
+  脚本检测到这种陈旧缓存会先删掉 `CMakeCache.txt`；
 - 密码存储走 `flutter_secure_storage` 的 Windows 实现（系统凭据管理器），
   不需要额外开发包，也没有 Linux 那套 libsecret / 链接器 shim 的问题；
 - 一键构建：`pwsh -File scripts/build_windows.ps1`（`-DebugBuild` / `-Bundle` 见脚本头注释）。
@@ -359,9 +370,14 @@ pwsh -File scripts/build_windows.ps1 -Bundle       # 额外归档 dist/pie-note-
 - 窗口外观对齐 Linux：标题 `PieNote`、默认 1180x820、最小 420x560
   （`windows/runner/main.cpp` 与 `win32_window.*` 的 `WM_GETMINMAXINFO`）。
 
-**坑点**：runner 的 C++ 源码里是中文注释，MSVC 在中文代码页（936）下会报 C4819，
-而 `apply_standard_settings` 开了 `/WX`（警告即错误）。因此 `windows/runner/CMakeLists.txt`
-必须保留 `target_compile_options(${BINARY_NAME} PRIVATE "/utf-8")`，删掉就会构建失败。
+**坑点**：runner 与部分插件的 C++ 源码里有非 ASCII 注释（中文注释、破折号等），MSVC 在
+中文代码页（936）下会报 C4819，而 `APPLY_STANDARD_SETTINGS` 开了 `/WX`（警告即错误）。
+因此：
+- `windows/CMakeLists.txt` 用 `add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>")`
+  给**所有**目标（含插件，如 `quickjs_engine`）加 `/utf-8`；
+- `windows/runner/CMakeLists.txt` 仍保留
+  `target_compile_options(${BINARY_NAME} PRIVATE "/utf-8")`（单目标冗余但无害）。
+删掉任一处都可能让构建在 `error C2220` / `warning C4819` 上失败。
 
 ### 4.4 手工/模拟器端到端验证
 
