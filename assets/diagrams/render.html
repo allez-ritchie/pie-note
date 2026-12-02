@@ -1,0 +1,138 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<style>html,body{margin:0;padding:0;background:transparent;overflow:hidden}#pienote-stage{position:absolute;left:-100000px;top:0}</style>
+</head>
+<body>
+<div id="pienote-stage"></div>
+<script src="json5.min.js"></script>
+<script src="skin-default.js"></script>
+<script src="skin-dark.js"></script>
+<script src="wavedrom.min.js"></script>
+<script>
+(function () {
+  var stage = document.getElementById('pienote-stage');
+  var seq = 0;
+  var tikzLoaded = null;
+
+  function post(id, ok, svg, error) {
+    try {
+      if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
+        window.flutter_inappwebview.callHandler('pieNoteResult', id, ok, svg || '', error || '');
+      }
+    } catch (e) {
+      console.error('post failed', e);
+    }
+  }
+
+  function fail(id, message) {
+    post(id, false, '', String(message || 'render failed'));
+  }
+
+  function ensureTikz() {
+    if (tikzLoaded) return tikzLoaded;
+    tikzLoaded = new Promise(function (resolve, reject) {
+      var script = document.createElement('script');
+      script.src = 'tikzjax.js';
+      script.onload = function () { resolve(true); };
+      script.onerror = function () { reject(new Error('无法加载 TikZJax 引擎')); };
+      document.head.appendChild(script);
+    });
+    return tikzLoaded;
+  }
+
+  function tidyTikz(source) {
+    return String(source)
+      .replace(/\u00a0/g, '')
+      .split('\n')
+      .map(function (line) { return line.trim(); })
+      .filter(function (line) { return line.length > 0; })
+      .join('\n');
+  }
+
+  function renderTikz(id, code) {
+    ensureTikz().then(function () {
+      var wrap = document.createElement('div');
+      wrap.id = 'tz' + (++seq);
+      var timeout = null;
+      var observer = new MutationObserver(function () {
+        if (wrap.querySelector('img')) {
+          finish();
+          fail(id, 'TikZ/LaTeX 编译失败，请检查语法');
+        }
+      });
+      function finish() {
+        if (timeout) { clearTimeout(timeout); timeout = null; }
+        observer.disconnect();
+        if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+      }
+      wrap.addEventListener('tikzjax-load-finished', function () {
+        var svg = wrap.querySelector('svg');
+        if (!svg) return;
+        var output = svg.outerHTML;
+        finish();
+        post(id, true, output, '');
+      });
+      observer.observe(wrap, { childList: true, subtree: true });
+      var script = document.createElement('script');
+      script.type = 'text/tikz';
+      script.textContent = tidyTikz(code);
+      wrap.appendChild(script);
+      stage.appendChild(wrap);
+      timeout = setTimeout(function () {
+        finish();
+        fail(id, 'TikZ 渲染超时（120 秒）');
+      }, 120000);
+    }).catch(function (error) {
+      fail(id, error && error.message ? error.message : error);
+    });
+  }
+
+  function renderWaveDrom(id, code, dark) {
+    var source;
+    try {
+      source = JSON5.parse(code);
+    } catch (error) {
+      return fail(id, 'WaveDrom 源码解析失败：' + (error && error.message ? error.message : error));
+    }
+    if (!source || typeof source !== 'object') {
+      return fail(id, 'WaveDrom 根节点必须是对象');
+    }
+    source.config = Object.assign({}, source.config || {}, { skin: dark ? 'dark' : 'default' });
+    var index = ++seq;
+    var container = document.createElement('div');
+    container.id = 'wd' + index;
+    stage.appendChild(container);
+    try {
+      WaveDrom.RenderWaveForm(index, source, 'wd');
+      var svg = container.querySelector('svg');
+      if (!svg) throw new Error('没有生成 SVG');
+      post(id, true, svg.outerHTML, '');
+    } catch (error) {
+      fail(id, 'WaveDrom 渲染失败：' + (error && error.message ? error.message : error));
+    } finally {
+      if (container.parentNode) container.parentNode.removeChild(container);
+    }
+  }
+
+  window.PieNoteDiagrams = {
+    render: function (id, kind, code, dark) {
+      try {
+        if (kind === 'tikz') renderTikz(id, code);
+        else if (kind === 'wavedrom') renderWaveDrom(id, code, dark);
+        else fail(id, '未知图表类型：' + kind);
+      } catch (error) {
+        fail(id, error && error.message ? error.message : error);
+      }
+    },
+    ready: function () {
+      return !!(window.WaveDrom && window.JSON5);
+    }
+  };
+})();
+</script>
+</body>
+</html>
