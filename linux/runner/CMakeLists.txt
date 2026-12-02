@@ -34,11 +34,13 @@ add_definitions(-DAPPLICATION_ID="${APPLICATION_ID}")
 #
 # 让 libgcc_s 成为出现在 flutter 之前的 NEEDED 项即可让所有 unwinder 符号统一绑到系统库。
 # 需要 --no-as-needed，否则链接器会因为「本目标未直接引用」把它丢掉。
-find_library(PIE_NOTE_LIBGCC_S NAMES gcc_s)
-if(PIE_NOTE_LIBGCC_S)
-  target_link_options(${BINARY_NAME} PRIVATE
-    "LINKER:--no-as-needed" "LINKER:-lgcc_s" "LINKER:--as-needed")
-endif()
+#
+# 不要用 find_library(gcc_s) 去守卫这一步：libgcc_s.so 这个 unversioned 符号链接
+# 在 GCC 私有目录（/usr/lib/gcc/<triple>/<ver>/）里，不在 CMake 默认搜索路径，
+# find_library 会返回 NOTFOUND 并把修复整个跳过——线上表现就是「改了却照样崩」。
+# 交给编译器驱动去找（它本来就会自己加 -lgcc_s，这里只是让它排到 flutter 之前）。
+target_link_options(${BINARY_NAME} PRIVATE
+  "LINKER:--no-as-needed" "LINKER:-lgcc_s" "LINKER:--as-needed")
 
 # Add dependency libraries. Add any application-specific dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter)
