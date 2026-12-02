@@ -694,11 +694,37 @@ build(android): 放行局域网明文 HTTP 后端地址
     此时渲染源码 + 「当前平台暂不支持该图表渲染」提示。不要把这条退化路径删掉。
   - 只认 info string：TikZ 认 `tikz` / `{tikz}`，WaveDrom 认 `wavedrom` / `{wavedrom}` /
     `wave` / `{wave}` / `wavedrom-json`（大小写不敏感）；不认识的标记按普通代码块渲染。
-  - **TikZ 源码允许三种写法**（`normalizeTikzSource` 统一补齐）：裸图形命令
+  - **TikZ 源码允许四种写法**（`normalizeTikzSource` 统一补齐）：裸图形命令
     （`\draw ...;` 会被补上 `tikzpicture` + `document`）、只有 `\begin{tikzpicture}`
-    环境（补 `document`）、完整文档（原样透传）。TikZJax 内部固定执行
+    环境（补 `document`）、只写了 `\usepackage{...}` 的片段（导言区抬到 document 之前）、
+    完整文档（**剥掉文档外壳**，见下条）。TikZJax 内部固定执行
     `\input input.tex \end`，只会编译完整文档，所以补齐必须发生在引擎侧，
     不要要求用户自己写 `\documentclass`。
+  - **`\documentclass` 必须剥掉，不能原样透传**：TikZJax 预加载的 TeX 格式
+    （`tikzjax.js` 里的 `latex.fmt`）**已经执行过 `\documentclass{article}`**，用户源码
+    再写一次会立刻 `! LaTeX Error: Two \documentclass or \documentstyle commands.`
+    然后 `! Emergency stop.`，而 TikZJax 只把 loader 换成一张 `img-not-found.png`、
+    一个字都不报——用户只会看到「请检查语法」。所以 `normalizeTikzSource` 删掉
+    `\documentclass` / `\documentstyle`，并从 `\usepackage` 列表里剔除引擎已内置或
+    根本用不上的外壳包：`standalone` / `preview`（只负责裁剪页面，TikZJax 输出的
+    SVG 本来就按内容裁剪）、`inputenc` / `fontenc` / `lmodern` / `microtype`
+    （引擎固定 UTF-8 + Computer Modern，且这些 .sty 一个都没内置）。剔除外壳包时
+    要保留 `\usepackage` 的选项与剩余包名，**选项不能丢**（`[american]{circuitikz}`
+    去掉 american 会变成欧洲电阻符号），也**不要给自动补的包加选项**（用户已经写了
+    `\usepackage[european]{circuitikz}` 时会 `Option clash for package circuitikz`）。
+  - **按用到的宏自动补 `amsmath` / `amssymb`**：引擎的预加载格式不引入 amsmath，
+    而 `\text{k}` / `\dfrac` / `\boxed` / `\begin{cases}` 这些写法在电路图标注里极常见，
+    缺包时报的是一句没有指向性的 `Undefined control sequence`。`normalizeTikzSource`
+    只看字面标记（`_amsmathMarkers` / `_amssymbMarkers`），用户自己写过就不重复加
+    （`mathtools` 视为已含 amsmath）。引擎内置的宏包清单以 `tikzjax.js` 的 `tex_files`
+    为准：circuitikz / pgfplots / tikz-cd / chemfig / xcolor / graphicx / amsmath /
+    amssymb 等都在，`siunitx` / `geometry` / `hyperref` / `babel` / `caption` 都不在，
+    **一个 `.cls` 都没有**（`standalone`、`article` 都加载不到）。
+  - **编译失败要把 TeX 日志透出来**：`render.html` 里 `script.dataset.showConsole = 'true'`
+    是日志能过平台通道的前提（关掉就只有「请检查语法」）；失败时从 `console.log` 抓到的
+    行里挑第一条 `!` 错误与随后的 `l.<行号>`，拼进 `DiagramRenderException.message`
+    （缺 `.sty` 与 `Undefined control sequence` 各追加一句排查提示）。这条链路连着
+    `markdown_diagram_block.dart` 的「图表渲染失败，已显示源码：…」，改了要一起看。
   - **WaveDrom 的底图是硬编码白矩形**（`wavedrom.min.js` 里的 `style="...fill:white"`），
     深色皮肤只把文字改白，不处理就是白底白字。`recolorWaveDromBackground` 只换第一个
     白色 `rect` 的底色，图内其它白色填充（波形块、图例）保持原样；换主题必须重新编译，

@@ -254,6 +254,12 @@ Windows 的 `app_icon.ico`，以及桌面窗口图标与配置页 Logo 用的
 - **TikZ 源码可以只写图形命令**：` ```tikz ` 里直接写 `\draw ...;` / `\node ...;`
   即可，也可以只写 `tikzpicture` 环境，客户端会自动补齐 `document` 结构
   （TikZJax 只会编译完整文档，这一步是引擎侧补的，不需要自己写 `\documentclass`）；
+  从 Overleaf / 论文模板整段粘贴下来的完整文档也照常能吃：客户端会剥掉
+  `\documentclass` / `\documentstyle` 与 `standalone` / `preview` / `inputenc` /
+  `fontenc` / `lmodern` / `microtype` 这些引擎已内置或根本用不上的外壳，
+  并在用到 `\text{}` / `\mathbb{}` 等命令时自动补 `amsmath` / `amssymb`
+  （TikZJax 的预加载格式已经执行过 `\documentclass`，再写一次会报
+  `Two \documentclass` 直接中止编译）；
 - **TikZ 的字体**：TikZJax 输出的是 `<text font-family="cmr10">` 这类文本节点，
   必须把 `assets/diagrams/fonts.css` 里用到的 Computer Modern `@font-face` 注入 SVG，
   由 `full_svg_flutter` 通过 `FontLoader` 注册后才会画出正确字形；正文字形缺失时表现为
