@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:markdown/markdown.dart' as md;
 import 'package:pdf/pdf.dart' as pw;
 import 'package:pie_note/ui/notes/note_pdf_export.dart';
 
@@ -85,6 +86,66 @@ void main() {
     test('缩放百分比换算成倍率', () {
       expect(const PdfExportOptions().scaleFactor, 1.0);
       expect(const PdfExportOptions(scale: 130).scaleFactor, 1.3);
+    });
+  });
+
+  group('dropDuplicateLeadHeading', () {
+    List<md.Node> parse(String markdown) => md.Document(
+      extensionSet: md.ExtensionSet.gitHubFlavored,
+    ).parse(markdown);
+
+    test('正文首行标题与文档标题相同时去掉正文那份', () {
+      final nodes = parse('# 工作记录\n\n正文。');
+      dropDuplicateLeadHeading(nodes, '工作记录');
+      expect(
+        nodes.whereType<md.Element>().map((node) => node.tag),
+        isNot(contains('h1')),
+      );
+      // 正文段落还在。
+      expect(
+        nodes.whereType<md.Element>().map((node) => node.tag),
+        contains('p'),
+      );
+    });
+
+    test('两个标题不同则都保留', () {
+      final nodes = parse('# 别的标题\n\n正文。');
+      dropDuplicateLeadHeading(nodes, '工作记录');
+      expect(
+        nodes.whereType<md.Element>().map((node) => node.tag),
+        contains('h1'),
+      );
+    });
+
+    test('正文不以一级标题开头时不动', () {
+      final nodes = parse('正文开头，后面才有 # 标题。');
+      final before = nodes
+          .whereType<md.Element>()
+          .map((node) => node.tag)
+          .toList();
+      dropDuplicateLeadHeading(nodes, '工作记录');
+      expect(
+        nodes.whereType<md.Element>().map((node) => node.tag).toList(),
+        before,
+      );
+    });
+
+    test('前导空行不影响判定', () {
+      final nodes = parse('\n\n# 工作记录\n\n正文。');
+      dropDuplicateLeadHeading(nodes, '工作记录');
+      expect(
+        nodes.whereType<md.Element>().map((node) => node.tag),
+        isNot(contains('h1')),
+      );
+    });
+
+    test('标题两侧空白与内部多余空白不影响比较', () {
+      final nodes = parse('#   工作  记录  \n\n正文。');
+      dropDuplicateLeadHeading(nodes, ' 工作 记录 ');
+      expect(
+        nodes.whereType<md.Element>().map((node) => node.tag),
+        isNot(contains('h1')),
+      );
     });
   });
 

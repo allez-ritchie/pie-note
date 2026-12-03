@@ -41,6 +41,10 @@ import 'note_pdf_export.dart' show NotePdfFonts;
 enum PdfFigureKind {
   mermaid,
   math,
+
+  /// 行内公式 `$...$`：与块级公式同一套排版，只是 `displayMode: false`，
+  /// 尺寸按行高收敛，作为 [pw.WidgetSpan] 嵌在段落里。
+  mathInline,
   tikz,
   wavedrom;
 
@@ -114,6 +118,8 @@ class PdfFigureAssets {
       extensionSet: md.ExtensionSet.gitHubFlavored,
       encodeHtml: false,
       blockSyntaxes: [MathBlockSyntax()],
+      // 行内公式也要收集：段落里的 `$E=mc^2$` 同样要预先排好版。
+      inlineSyntaxes: [MathInlineSyntax()],
     );
 
     void visit(md.Node node) {
@@ -139,16 +145,20 @@ class PdfFigureAssets {
     final entries = await Future.wait(
       jobs.entries.map((entry) async => MapEntry(entry.key, await entry.value)),
     );
-    return PdfFigureAssets({for (final entry in entries) entry.key: entry.value});
+    return PdfFigureAssets({
+      for (final entry in entries) entry.key: entry.value,
+    });
   }
 }
 
 /// 缓存键：类型 + 源码（同一段图表在正文里出现多次只渲染一次）。
-String pdfFigureKey(PdfFigureKind kind, String source) => '${kind.id}\u0000$source';
+String pdfFigureKey(PdfFigureKind kind, String source) =>
+    '${kind.id}\u0000$source';
 
 /// 这个块级节点是不是要渲染成图表；不是则返回 `null`。
 PdfFigureKind? pdfFigureKindOf(md.Element element) {
   if (element.tag == kMathBlockTag) return PdfFigureKind.math;
+  if (element.tag == kMathInlineTag) return PdfFigureKind.mathInline;
   if (element.tag != 'pre') return null;
   final language = markdownCodeBlockLanguage(element);
   if (language.isEmpty) return null;
@@ -161,7 +171,7 @@ PdfFigureKind? pdfFigureKindOf(md.Element element) {
 
 /// 取出图表块的源码。
 String pdfFigureSourceOf(md.Element element) {
-  if (element.tag == kMathBlockTag) {
+  if (element.tag == kMathBlockTag || element.tag == kMathInlineTag) {
     return (element.attributes['tex'] ?? '').trim();
   }
   return markdownCodeBlockText(element).trim();
@@ -178,17 +188,15 @@ Future<PdfFigure> renderPdfFigure(
       case PdfFigureKind.mermaid:
         return await _renderMermaid(source, bodyEm);
       case PdfFigureKind.math:
-        return await _renderMath(source, bodyEm);
+        return await _renderMath(source, bodyEm, displayMode: true);
+      case PdfFigureKind.mathInline:
+        return await _renderMath(source, bodyEm, displayMode: false);
       case PdfFigureKind.tikz:
       case PdfFigureKind.wavedrom:
         return await _renderDiagram(kind, source);
     }
   } catch (error) {
-    return PdfFigure(
-      kind: kind,
-      source: source,
-      error: _shortError(error),
-    );
+    return PdfFigure(kind: kind, source: source, error: _shortError(error));
   }
 }
 
@@ -197,7 +205,13 @@ Future<PdfFigure> renderPdfFigure(
 // ---------------------------------------------------------------------------
 
 Future<PdfFigure> _renderMermaid(String source, double bodyEm) async {
-  final theme = mermaidThemeFrom(AppTheme.light());
+  await _ensureFigureFontFamily();
+  // 主题默认字体族是 `Roboto`：桌面端多半没装，`flutter test` 更是一个
+  // 字体都没有，文字会退回 Ahem（拉丁变方块、中文直接空白）。PDF 里的图表
+  // 必须与设备装了什么字体无关，所以统一指到 App 自带的那份。
+  final theme = mermaidThemeFrom(
+    AppTheme.light(),
+  ).copyWith(fontFamily: _figureFontFamily);
   final scene = renderMermaidScene(source, theme);
   if (scene == null) {
     final error = mermaidSceneError(source, theme);
@@ -232,11 +246,15 @@ Future<PdfFigure> _renderMermaid(String source, double bodyEm) async {
   );
 }
 
-Future<PdfFigure> _renderMath(String tex, double bodyEm) async {
+Future<PdfFigure> _renderMath(
+  String tex,
+  double bodyEm, {
+  required bool displayMode,
+}) async {
   final svg = katex.renderToSvg(
     tex,
-    options: const katex.KatexOptions(
-      displayMode: true,
+    options: katex.KatexOptions(
+      displayMode: displayMode,
       fontSize: _katexFontScale,
       throwOnError: false,
     ),
@@ -246,7 +264,7 @@ Future<PdfFigure> _renderMath(String tex, double bodyEm) async {
   final emPx = 44 * _katexFontScale;
   final ratio = bodyEm / (emPx * kPdfFigurePointsPerCssPx);
   return _renderSvg(
-    PdfFigureKind.math,
+    displayMode ? PdfFigureKind.math : PdfFigureKind.mathInline,
     tex,
     svg,
     width: dims.width * kPdfFigurePointsPerCssPx * ratio,
@@ -256,8 +274,9 @@ Future<PdfFigure> _renderMath(String tex, double bodyEm) async {
 }
 
 Future<PdfFigure> _renderDiagram(PdfFigureKind kind, String source) async {
-  final diagramKind =
-      kind == PdfFigureKind.tikz ? DiagramKind.tikz : DiagramKind.wavedrom;
+  final diagramKind = kind == PdfFigureKind.tikz
+      ? DiagramKind.tikz
+      : DiagramKind.wavedrom;
   if (!isDiagramEngineSupported) {
     return PdfFigure(
       kind: kind,
@@ -404,6 +423,43 @@ final Map<String, Future<void>> _familyLoading = <String, Future<void>>{};
 Future<ByteData?>? _fallbackFont;
 
 const String _fallbackFamilyAsset = NotePdfFonts.regularAsset;
+
+/// mermaid 图里文字用的字体族名。
+///
+/// 必须是 App 自己注册过的族（见 [_ensureFigureFontFamily]），不能依赖
+/// 系统字体：`Roboto` 在桌面 Linux 上不一定存在，`flutter test` 里更是只有
+/// Ahem（拉丁字符会画成实心方块、中文空白）。
+const String _figureFontFamily = 'PieNotePdfFigure';
+
+final Map<String, Future<void>> _figureFontLoading = <String, Future<void>>{};
+
+/// 把 App 内置字体注册成 [_figureFontFamily]，让 mermaid / SVG 文字都能画出来。
+///
+/// 注册一次即可（引擎不允许注销同名族），失败也不阻断渲染——图里的线条与
+/// 结构仍然有意义。
+Future<void> _ensureFigureFontFamily() {
+  if (_registeredFamilies.contains(_figureFontFamily)) {
+    return Future<void>.value();
+  }
+  final pending = _figureFontLoading[_figureFontFamily];
+  if (pending != null) return pending;
+  final future = () async {
+    try {
+      final bytes = await _loadFallbackFont();
+      if (bytes == null) return;
+      final loader = FontLoader(_figureFontFamily)
+        ..addFont(Future.value(bytes));
+      await loader.load();
+      _registeredFamilies.add(_figureFontFamily);
+    } catch (_) {
+      // 没字体也照常渲染：结构与线条不依赖字形。
+    } finally {
+      _figureFontLoading.remove(_figureFontFamily);
+    }
+  }();
+  _figureFontLoading[_figureFontFamily] = future;
+  return future;
+}
 
 /// 注册 SVG 里用到的字体族。
 ///

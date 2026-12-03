@@ -748,23 +748,25 @@ build(android): 放行局域网明文 HTTP 后端地址
     `RawImage`（后者的 `RenderImage` 会自己 dispose 传进去的图）。
     缓存上限：12 条、最长边 4096px、总像素 16384×1024，按 dpr 放大后仍在此范围内
     才烘，超出/非法尺寸直接退回矢量绘制。
-  - **「查看大图」弹窗不烘光栅图**（10× 放大要锐利）：只包一层 `RepaintBoundary`。
-  - 已知限制：图表不参与正文选区；图内节点不可点击跳转；WaveDrom 的 JSON5 错误原文透出。
+  - **「查看大图」弹窗不烘光栅图**（放大要锐利）：只包 `RepaintBoundary`。
+  - 已知限制：图表不参与正文选区；图内节点不可点击；WaveDrom 的 JSON5 错误原文透出。
 - **导出 PDF**：编辑器⋯菜单「导出为 PDF」弹设置表单（含标题 / 页面尺寸 / 横向 / 页边距 / 缩放），
   把 Markdown AST 手写成 `pdf` 组件树（`note_pdf_export.dart`），纯 Dart、不联网，
   导出**编辑器当前正文**（含未保存改动）。字体是 `assets/fonts/` 的 5 个 GB2312 子集
   （Noto Sans SC 400/700 + Mono 400/700 + Italic），缺字形时 `pdf` 包只画方框、不报错；
   扩子集用 fontTools，**不要**改用系统字体。中文断行必须传 `pdfLineSplitter` 且样式
   `wordSpacing: 0`；横向打印**交换页面宽高**，不要用 `pw.PageOrientation.landscape`
-  （会把内容旋转 90°）。代码块导出为纯文本；mermaid / tikz / wavedrom / 公式块先经
+  （会把内容旋转 90°）；「将笔记名作为标题」与正文首行 `# 标题` 重名时只留一份。
+  代码块导出为纯文本；mermaid / tikz / wavedrom / 公式块（含行内 `$...$`）先经
   `note_pdf_figures.dart` 渲染成位图再嵌入，失败或平台不支持时退回源码 + 灰色说明；
-  图片占位 `［图片：alt］`；表头跨页 `pw.TableRow(repeat: true)`；复选框 `pw.CustomPaint` 自绘。
+  图表字体族必须显式指到 App 内置那份（mermaid 默认 `Roboto`，落空会退回 Ahem
+  把拉丁字母画成实心方块）。图片占位 `［图片：alt］`；表头 `pw.TableRow(repeat: true)`；
+  复选框 `pw.CustomPaint` 自绘。
   落盘：桌面 `getSaveLocation`，移动端临时文件 + `share_plus`；分页 `pw.MultiPage(maxPages: 400)`。
 - **不做冲突合并**：同一笔记被多处同时修改时，后保存的覆盖先保存的。
 - **AI 能力全部由后端承担**：本 App 只调用 Open Notebook 的
   `/api/chat/*`（笔记本对话）与 `/api/sources/*`（来源处理 / 洞见 / 向量化），
   不内置任何模型配置、密钥或本地推理；模型选择只是把 `model_override`
   （`model:<id>`）透传给后端，后端未注册模型或额度不足时把错误原样提示给用户。
-- **对话不是流式**：`/api/chat/execute` 同步返回完整回答，等待期只能显示「AI 正在回答…」。
-- **桌面端做 Linux 与 Windows**：两个平台工程都已纳入版本管理并验证过 release 构建；
-  **macOS 未承诺**，需要时 `flutter create --platforms=macos .` 后自行验证。
+- **对话不是流式**：`/api/chat/execute` 同步返回，等待期只能显示「AI 正在回答…」。
+- **桌面端只做 Linux 与 Windows**（均已验证 release 构建）；**macOS 未承诺**。

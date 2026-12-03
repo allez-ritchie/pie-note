@@ -1,20 +1,7 @@
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:pie_note/ui/notes/note_pdf_export.dart';
 import 'package:pie_note/ui/notes/note_pdf_figures.dart';
-
-/// 让 `flutter test` 里的 mermaid 文字能画出真字形。
-///
-/// 测试环境的字体管理器是空的（只有 Ahem），mermaid 的 CSS 字体族全部落空、
-/// 中文会变成方框。注册文件名与 mermaid 的回退族同名后，渲染结果才与真机一致。
-Future<void> _registerTestFonts() async {
-  final bytes = await rootBundle.load('assets/fonts/NotoSansSC-Regular.ttf');
-  for (final family in ['Arial Unicode MS', 'trebuchet ms', 'verdana']) {
-    final loader = FontLoader(family)..addFont(Future.value(bytes));
-    await loader.load();
-  }
-}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -40,14 +27,14 @@ void main() {
     }
 
     test('四类语言都能认出来', () {
-      expect(pdfFigureKindOf(block('mermaid', 'graph LR')), PdfFigureKind.mermaid);
+      expect(
+        pdfFigureKindOf(block('mermaid', 'graph LR')),
+        PdfFigureKind.mermaid,
+      );
       expect(pdfFigureKindOf(block('math', 'x^2')), PdfFigureKind.math);
       expect(pdfFigureKindOf(block('latex', 'x^2')), PdfFigureKind.math);
       expect(pdfFigureKindOf(block('tikz', r'\draw')), PdfFigureKind.tikz);
-      expect(
-        pdfFigureKindOf(block('wavedrom', '{}')),
-        PdfFigureKind.wavedrom,
-      );
+      expect(pdfFigureKindOf(block('wavedrom', '{}')), PdfFigureKind.wavedrom);
     });
 
     test('普通代码块与未知语言不算图表', () {
@@ -63,7 +50,8 @@ void main() {
     });
 
     test(r'$$ 公式块按 tex 属性取源码', () {
-      final element = md.Element.text('math-block', '')..attributes['tex'] = ' x^2 ';
+      final element = md.Element.text('math-block', '')
+        ..attributes['tex'] = ' x^2 ';
       expect(pdfFigureKindOf(element), PdfFigureKind.math);
       expect(pdfFigureSourceOf(element), 'x^2');
     });
@@ -77,7 +65,6 @@ void main() {
     });
 
     test('同一段源码只渲染一次（相同键去重）', () async {
-      await _registerTestFonts();
       const graph = 'graph LR\n  A-->B';
       final assets = await PdfFigureAssets.collect(
         '```mermaid\n$graph\n```\n\n```mermaid\n$graph\n```',
@@ -87,15 +74,49 @@ void main() {
     });
 
     test('mermaid 渲染出位图与自然尺寸', () async {
-      await _registerTestFonts();
-      const graph = 'graph LR\n  A[开始] --> B[结束]';
+      const graph = 'graph LR\n  A[Start] --> B[开始]';
       final assets = await PdfFigureAssets.collect('```mermaid\n$graph\n```');
       final figure = assets.lookup(PdfFigureKind.mermaid, graph);
       expect(figure, isNotNull);
+      // 拉丁文字必须是真字形：图表渲染不能依赖设备装了哪些字体
+      // （mermaid 默认的 `Roboto` 在 Linux / 桌面 / 测试环境里都不存在，
+      // 落空后会退回 Ahem，拉丁字母全变成实心方块）。
       expect(figure!.hasImage, isTrue, reason: figure.error);
       expect(figure.png!.take(8), [137, 80, 78, 71, 13, 10, 26, 10]);
       expect(figure.width, greaterThan(0));
       expect(figure.height, greaterThan(0));
+    });
+
+    test('行内公式也预先渲染成位图', () async {
+      const tex = 'E=mc^2';
+      final assets = await PdfFigureAssets.collect('质能方程 \$$tex\$ 写在正文里。');
+      final figure = assets.lookup(PdfFigureKind.mathInline, tex);
+      expect(figure, isNotNull);
+      expect(figure!.hasImage, isTrue, reason: figure.error);
+      expect(figure.png!.take(8), [137, 80, 78, 71, 13, 10, 26, 10]);
+    });
+
+    test('超宽行内公式仍能生成，且缩放比例被收敛', () async {
+      const tex =
+          r'\displaystyle\int_{-\infty}^{+\infty}\int_{-\infty}^{+\infty}'
+          r' e^{-(x^2+y^2)}\,dx\,dy = \pi';
+      final assets = await PdfFigureAssets.collect('\$$tex\$');
+      final figure = assets.lookup(PdfFigureKind.mathInline, tex);
+      expect(figure, isNotNull);
+      expect(figure!.hasImage, isTrue, reason: figure.error);
+      // 自然宽度可能远超正文，渲染时必须按可用宽度收敛（见 pdfFigureScale）。
+      final options = const PdfExportOptions();
+      final scale = pdfFigureScale(figure.width, options.contentWidth);
+      expect(scale, lessThanOrEqualTo(1));
+      expect(
+        figure.width * scale,
+        lessThanOrEqualTo(options.contentWidth + 0.001),
+      );
+    });
+
+    test('金额不会被误当成行内公式', () async {
+      final assets = await PdfFigureAssets.collect('总共 \$5 与 \$1,000。');
+      expect(assets.length, 0);
     });
 
     test('块级公式渲染出位图', () async {
@@ -129,7 +150,6 @@ void main() {
 
   group('buildNotePdf 与图表块', () {
     test('图表块以位图嵌入，PDF 明显大于按源码排版的同一篇', () async {
-      await _registerTestFonts();
       const graph = 'graph LR\n  A[开始] --> B[结束]';
       final fonts = await NotePdfFonts.load();
       final asset = await PdfFigureAssets.collect('```mermaid\n$graph\n```');
@@ -153,7 +173,6 @@ void main() {
     });
 
     test('不传 figures 时自己收集图表（对外只给 markdown 也能用）', () async {
-      await _registerTestFonts();
       final fonts = await NotePdfFonts.load();
       final auto = await buildNotePdf(
         title: '图表',

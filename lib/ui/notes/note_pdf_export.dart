@@ -23,10 +23,10 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 
 import '../common/app_platform.dart';
-import 'markdown_math.dart' show MathBlockSyntax, kMathBlockTag;
+import 'markdown_math.dart'
+    show MathBlockSyntax, MathInlineSyntax, kMathBlockTag, kMathInlineTag;
 import 'note_pdf_figures.dart';
 import 'pdf_export_strings.dart';
-
 
 // ---------------------------------------------------------------------------
 // 设置模型
@@ -306,6 +306,36 @@ List<String> pdfLineSplitter(String line) {
 // 生成
 // ---------------------------------------------------------------------------
 
+/// 正文第一个块若是一级标题且文字与文档标题相同，就把它丢掉。
+///
+/// 笔记正文的首行通常就是 `# 标题`（重命名时会同步改写），此时若再叠加
+/// 「将笔记名作为标题」，同一个标题会打印两遍。
+void dropDuplicateLeadHeading(List<md.Node> nodes, String title) {
+  final wanted = title.trim();
+  if (wanted.isEmpty) return;
+  md.Node? first;
+  for (final node in nodes) {
+    if (node is md.Text && node.text.trim().isEmpty) continue;
+    first = node;
+    break;
+  }
+  if (first is! md.Element || first.tag != 'h1') return;
+  final text = _plainText(first).replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (text == wanted) nodes.remove(first);
+}
+
+String _plainText(md.Node node) {
+  if (node is md.Text) return node.text;
+  if (node is md.Element) {
+    final buffer = StringBuffer();
+    for (final child in node.children ?? const <md.Node>[]) {
+      buffer.write(_plainText(child));
+    }
+    return buffer.toString();
+  }
+  return '';
+}
+
 /// 把一篇 Markdown 笔记排成 PDF 字节。
 ///
 /// [title] 是笔记名（也作为 PDF 元数据里的标题）；[markdown] 是正文；
@@ -321,7 +351,11 @@ Future<Uint8List> buildNotePdf({
   // 图表（mermaid / 公式 / tikz / wavedrom）必须先异步渲染完，才能同步构建
   // 组件树；预渲染失败只会让那一块退回源码，不会影响整篇导出。
   final assets =
-      figures ?? await PdfFigureAssets.collect(markdown, bodyEm: 10.5 * options.scaleFactor);
+      figures ??
+      await PdfFigureAssets.collect(
+        markdown,
+        bodyEm: 10.5 * options.scaleFactor,
+      );
   final renderer = NotePdfRenderer(
     fonts: resolved,
     options: options,
@@ -353,6 +387,16 @@ class _Palette {
   static const PdfColor quoteBar = PdfColor.fromInt(0xFFAFB8C1);
   static const PdfColor tableHeader = PdfColor.fromInt(0xFFF0F3F6);
   static const PdfColor checkboxBorder = PdfColor.fromInt(0xFF8C959F);
+}
+
+/// 把一块比可用宽度还宽的图等比缩小；放得下就返回 1.0。
+///
+/// `pdf` 包的 `WidgetSpan` / `Image` 遇到放不下的内容不会换行也不会裁切，
+/// 只会画到纸张外面去——所以超宽必须在渲染侧自己收敛。
+double pdfFigureScale(double width, double available) {
+  if (!width.isFinite || width <= 0) return 1;
+  if (!available.isFinite || available <= 0) return 1;
+  return width <= available ? 1 : (available / width).clamp(0.0, 1.0);
 }
 
 /// Markdown AST → pdf 组件。
@@ -454,8 +498,17 @@ class NotePdfRenderer {
       // 块级 `$$...$$` 要靠这个语法变成 kMathBlockTag 节点，才能像正片一样
       // 渲染成公式而不是普通段落文字。
       blockSyntaxes: [MathBlockSyntax()],
+      // 行内 `$...$` 同理：没有它，正文里的公式会原样露出 `$E=mc^2$`。
+      inlineSyntaxes: [MathInlineSyntax()],
     );
-    widgets.addAll(_blocks(document.parse(markdown)));
+    final nodes = document.parse(markdown);
+    // 笔记正文的首行通常就是 `# 标题`（重命名时会同步改写），此时再叠一个
+    // 「将笔记名作为标题」就会打印两遍同一个标题。与正文首标题重复时只保留
+    // 文档标题这一份。
+    if (options.includeTitle && trimmedTitle.isNotEmpty) {
+      dropDuplicateLeadHeading(nodes, trimmedTitle);
+    }
+    widgets.addAll(_blocks(nodes));
     if (widgets.isEmpty) {
       widgets.add(_paragraph(const [], style: _bodyStyle));
     }
@@ -464,10 +517,7 @@ class NotePdfRenderer {
 
   pw.Widget _documentTitle(String title) => pw.Padding(
     padding: pw.EdgeInsets.only(bottom: _em * 0.9),
-    child: _richText(
-      [md.Text(title)],
-      _headingStyle(1, documentTitle: true),
-    ),
+    child: _richText([md.Text(title)], _headingStyle(1, documentTitle: true)),
   );
 
   // -- 块级 ----------------------------------------------------------------
@@ -489,7 +539,8 @@ class NotePdfRenderer {
     kMathBlockTag,
   };
 
-  bool _isBlock(md.Node node) => node is md.Element && _blockTags.contains(node.tag);
+  bool _isBlock(md.Node node) =>
+      node is md.Element && _blockTags.contains(node.tag);
 
   /// 渲染一串节点。夹杂在块之间的 inline 节点（列表项里就是这种）会被
   /// 聚成一个段落，遇到块级元素再切开。
@@ -507,7 +558,9 @@ class NotePdfRenderer {
       if (pending.isEmpty) return;
       final children = List<md.Node>.of(pending);
       pending.clear();
-      if (children.every((node) => node is md.Text && node.text.trim().isEmpty)) {
+      if (children.every(
+        (node) => node is md.Text && node.text.trim().isEmpty,
+      )) {
         return;
       }
       widgets.add(
@@ -616,10 +669,7 @@ class NotePdfRenderer {
     };
     return pw.Padding(
       padding: pw.EdgeInsets.only(left: indent, top: top, bottom: _em * 0.34),
-      child: _richText(
-        element.children ?? const [],
-        _headingStyle(level),
-      ),
+      child: _richText(element.children ?? const [], _headingStyle(level)),
     );
   }
 
@@ -684,12 +734,7 @@ class NotePdfRenderer {
           ),
         ];
       case 'code':
-        return [
-          pw.TextSpan(
-            text: _rawText(element),
-            style: _inlineCodeStyle,
-          ),
-        ];
+        return [pw.TextSpan(text: _rawText(element), style: _inlineCodeStyle)];
       case 'a':
         return [_link(element, style)];
       case 'br':
@@ -704,6 +749,32 @@ class NotePdfRenderer {
         ];
       case 'input':
         return const [];
+      case kMathInlineTag:
+        // 行内公式：KaTeX 排好版后以 WidgetSpan 嵌进这一行，宽度参与断行，
+        // 前后文字保持在同一段（与 App 内的 `WidgetSpan` 方案一致）。
+        final figure = figures.lookup(
+          PdfFigureKind.mathInline,
+          (element.attributes['tex'] ?? '').trim(),
+        );
+        if (figure == null || !figure.hasImage) {
+          // 渲染失败时退回 `$tex$` 原文，不让公式凭空消失。
+          final tex = (element.attributes['tex'] ?? '').trim();
+          return [pw.TextSpan(text: '\$$tex\$', style: style)];
+        }
+        // 比正文还宽的行内公式（写了个巨型积分之类）必须收敛：`WidgetSpan`
+        // 放不下时 pdf 包只会把整块推出页面右边界（不会换行也不会裁切），
+        // 这里是唯一能兜住的地方。等比缩小到正文宽度，宁可字小也不能丢内容。
+        final maxWidth = math.max(_contentWidth, _em);
+        final scale = pdfFigureScale(figure.width, maxWidth);
+        return [
+          pw.WidgetSpan(
+            child: pw.Image(
+              pw.MemoryImage(figure.png!),
+              width: figure.width * scale,
+              height: figure.height * scale,
+            ),
+          ),
+        ];
       default:
         return [_inlineSpan(element.children ?? const [], style)];
     }
@@ -865,9 +936,7 @@ class NotePdfRenderer {
       );
     }
     final available = math.max(_contentWidth - indent, _em);
-    final scale = figure.width <= available
-        ? 1.0
-        : (available / figure.width).clamp(0.0, 1.0);
+    final scale = pdfFigureScale(figure.width, available);
     return pw.Container(
       width: _contentWidth,
       padding: pw.EdgeInsets.only(
