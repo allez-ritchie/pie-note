@@ -34,8 +34,9 @@
 直接读 Markdown AST（自定义围栏代码块构建器）用 `markdown`，围栏代码块语法高亮用 `re_highlight`，
 ` ```mermaid ` 代码块用 `mermaid_flutter`（+ 直接用到的 `mermaid_core`）渲染成图表，
 LaTeX 公式（`$...$` / `$$...$$` / ` ```math `）用 `flutter_math_fork` 排版（纯 Dart，不联网），
-` ```tikz ` / ` ```wavedrom ` 代码块用 `flutter_inappwebview` 的常驻无头 WebView
-（TikZJax / WaveDrom 运行时全部离线放在 `assets/diagrams/`）编译成 SVG，再用
+` ```tikz ` / ` ```wavedrom ` 代码块用常驻无头 WebView（Android / Windows 走
+`flutter_inappwebview`；Linux 走自带的 `pie_note_diagram_worker` 子进程 + 系统 WebKitGTK，
+详见 8 节）编译成 SVG（TikZJax / WaveDrom 运行时全部离线放在 `assets/diagrams/`），再用
 `full_svg_flutter` 渲染（支持 `<text>` 与 `@font-face`，官方 `flutter_svg` 不支持），
 产物按 `SHA-256(源码 + 主题)` 落缓存（`crypto` / `path_provider` / `path`），
 选择本地文件与「导出 PDF」的保存位置用 `file_selector`，PDF 生成用 `pdf`，块公式转 SVG 用 `katex_dart`
@@ -202,8 +203,11 @@ multipart/form-data**（`/api/sources/json` 是只支持文本的 legacy 端点�
 | `lib/ui/notes/markdown_mermaid_block.dart` | ` ```mermaid ` 围栏代码块渲染成图表：`pre` 构建器按 info string 分流、主题映射（`mermaidThemeFrom`）、按正文宽度等比缩放（缩到 0.55 为止，再宽就内部横向滚动）、复制源码、「查看大图」可缩放弹窗、解析失败退回源码 + 原因，以及按 `(源码, 主题)` 的 LRU 场景缓存。 |
 | `lib/ui/notes/markdown_code_highlight.dart` | 围栏代码块的语法高亮：`re_highlight`（highlight.js v11.9 移植）分词 + 自写扁平 `TextSpan` 渲染器、内语言表、浅/深两套对比度校验过的配色、按代码内容做的 LRU 缓存。 |
 | `lib/ui/notes/markdown_math.dart` | LaTeX 公式：`MathInlineSyntax`（行内 `$...$`，排除 `$$` 与金额）/ `MathBlockSyntax`（块级 `$$...$$`，只认行首）两个自定义语法 + 行内 `WidgetSpan` 构建器 + 带语言角标与复制按钮的 `MarkdownMathBlock`；`isMathLanguage` 认 `math` / `latex` / `tex` / `katex`。 |
-| `lib/ui/notes/diagram.dart` | TikZ / WaveDrom 的类型定义与能力探测：`DiagramKind`、info string 判定（`isTikzLanguage` / `isWaveDromLanguage`）、`isDiagramEngineSupported`（只有 Android / Windows 有 WebView）、`DiagramRenderException`。 |
-| `lib/ui/notes/diagram_web_engine.dart` | 常驻无头 WebView 编译器：`InAppLocalhostServer` 托管 `assets/diagrams/`、`HeadlessInAppWebView` 加载 `render.html`、请求串行队列、JS 回调 → `_DiagramResult`（**错误也用值传递**，不用 `completeError`，见该文件注释）。 |
+| `lib/ui/notes/diagram.dart` | TikZ / WaveDrom 的类型定义与能力探测：`DiagramKind`、info string 判定（`isTikzLanguage` / `isWaveDromLanguage`）、`isDiagramEngineSupported`（转调 `diagram_platform.dart` 的运行时探测）、`normalizeTikzSource`、`DiagramRenderException`。 |
+| `lib/ui/notes/diagram_platform.dart` | 图表引擎的运行时能力探测：`resolveDiagramWorkerPath` / `resolveDiagramPagePath`、`fileUriForPath`、`hasGraphicalSession`、`probeDiagramEngine`（返回 `DiagramEngineUnavailable.unsupportedPlatform` / `missingWorker` / `missingDisplay`）。Android / Windows 恒可用，Linux 查 worker 可执行文件 + `DISPLAY` / `WAYLAND_DISPLAY`；结果缓存，测试用 `debugForceDiagramEngineProbe` 钉死。 |
+| `lib/ui/notes/diagram_backend.dart` / `diagram_engine.dart` | 图表编译后端的接口（`render` / `isReady` / `unavailableReason` / `dispose`）与工厂 `createDiagramBackend()`（Linux → worker，其余 → WebView）。工厂单独放一个文件，避免接口文件反向 import 两个实现造成循环依赖。 |
+| `lib/ui/notes/diagram_webview_backend.dart` | Android / Windows 的常驻无头 WebView 编译器：`InAppLocalhostServer` 托管 `assets/diagrams/`、`HeadlessInAppWebView` 加载 `render.html`、请求串行队列、JS 回调 → `_DiagramResult`（**错误也用值传递**，不用 `completeError`，见该文件注释）。 |
+| `lib/ui/notes/diagram_worker_backend.dart` | Linux 的图表编译后端：按需拉起 `pie_note_diagram_worker` 子进程，stdin/stdout 二进制帧协议（`REQ <id> <kind> <dark> <len>\n` + 源码 + `\n` ↔ `RES <id> <ok> <len>\n` + 载荷 + `\n`），`READY` / `LOG` / `FATAL` 行单独处理，崩溃 / 超时后杀掉并允许下次重启。 |
 | `lib/ui/notes/diagram_svg.dart` | SVG 后处理纯函数：`parseSvgDimensions` / `parseSvgLength`（pt→px）、`svgFontFamilies`、`injectSvgFontFaces`、`recolorTikzSvg`（只换纯黑纯白）、`colorToSvgHex`、`diagramScaleForWidth`（下限 0.55）。 |
 | `lib/ui/notes/diagram_cache.dart` | 图表 SVG 的两级缓存：`SHA-256(版本\|类型\|主题\|源码)` 作键，内存 LRU（24 条 / 6 MB）+ 磁盘（96 个 / 64 MB）。 |
 | `lib/ui/notes/diagram_renderer.dart` | 图表渲染门面：缓存 → 引擎编译 → TikZ 注入 `@font-face` + 按主题反色 → 回写缓存；同键并发请求共享同一个 Future。 |
@@ -468,13 +472,15 @@ pwsh -File scripts/build_windows.ps1 -Bundle       # 额外归档 dist/pie-note-
     居中公式块（角标 `latex` + 复制按钮），` ```math ` / ` ```latex ` 同样；`$5` / `$1,000`
     保持普通文本；公式里写 Markdown（`$a*b*c$`）不二次解析；写成非法（`$$\frac{a}{$$`）时
     出现「公式渲染失败，已显示源码：…」并保留原文；实时预览点公式展开源码，阅读视图不改选中态。
-14. TikZ / WaveDrom 验证点（**必须用 Android 模拟器或 Windows**，Linux 桌面端没有 WebView）：
+14. TikZ / WaveDrom 验证点（Android 模拟器 / Windows / Linux 桌面端都可跑）：
     首次渲染显示「正在渲染 TikZ…（可能需要十几秒）」后出现图表，文字是真正的 Computer Modern
     字形；右上角「查看大图」弹出可缩放/平移弹窗；源码改坏后立刻显示「图表渲染失败，
     已显示源码：…」而不是停在旧图；深色主题重新编译（不是沿用浅色缓存）；
     ` ```wavedrom ` 渲染出波形与信号名（JSON5 允许无引号键名与尾逗号）；
-    Linux 桌面端显示源码 + 「当前平台暂不支持该图表渲染」，不崩溃；
-    编译走 `flutter test integration_test/diagram_engine_test.dart -d emulator-5554`。
+    Linux 桌面端与 Android 表现一致（见 8 节「Linux 的 worker」）；没有 worker 或没有
+    图形会话时分别显示「安装包里缺少图表编译组件」/「当前没有图形会话」，不崩溃；
+    编译走 `flutter test integration_test/diagram_engine_test.dart -d emulator-5554`
+    （Linux 无头环境用 `xvfb-run -a flutter test integration_test/diagram_engine_test.dart -d linux`）。
 
 ---
 
@@ -674,11 +680,32 @@ build(android): 放行局域网明文 HTTP 后端地址
     （无界宽度），会抛 `BoxConstraints forces an infinite width`。用 `MainAxisSize.min`。
 - **TikZ / WaveDrom 图表**：` ```tikz ` 走 TikZJax（TeX 引擎编译成 WASM，再输出 SVG），
   ` ```wavedrom ` 走 WaveDrom（JSON5 波形描述 → SVG）。两者都在**同一个常驻无头
-  `HeadlessInAppWebView`** 里编译，静态资源由 `InAppLocalhostServer` 从
-  `assets/diagrams/` 托管（离线、不联网、不写临时文件）。
-  - **平台限制**：`flutter_inappwebview` 官方只有 Android / Windows 实现，
-    **Linux 桌面端没有 WebView**（`isDiagramEngineSupported` 为 false），
-    此时渲染源码 + 「当前平台暂不支持该图表渲染」提示。不要把这条退化路径删掉。
+  WebView** 里编译，静态资源（`assets/diagrams/`）一律离线、不联网、不写临时文件：
+  Android / Windows 用 `flutter_inappwebview` 的 `HeadlessInAppWebView` +
+  `InAppLocalhostServer`；Linux 用自带的 worker 子进程 + 系统 WebKitGTK（见下条）。
+  - **Linux 的 worker**：`flutter_inappwebview` 没有 Linux 实现，Linux 走
+    `linux/diagram_worker/main.cc` 编出来的 `pie_note_diagram_worker`（链接系统
+    WebKitGTK 4.1），由 `diagram_worker_backend.dart` 按需 `Process.start`，与主程序
+    同目录（CMake 装进 bundle 根）。要点：
+    - 协议是 stdin/stdout 的二进制帧（`REQ <id> <kind> <dark> <byteLen>\n` + 源码 + `\n`，
+      回 `RES <id> <ok> <byteLen>\n` + 载荷 + `\n`），另有 `READY` / `LOG ` / `FATAL ` 行；
+      worker 启动时把 fd 1 `dup` 成协议通道、再把 fd 1 重定向到 stderr，GTK / WebKit 的
+      stray printf 因此不会污染协议流。**长度字段必须用 `${bytes.length}`**，
+      写成 `$bytes.length` 会插值成数组的 `[123, ...].length`，worker 解析失败后整个
+      请求永久静默（踩过）。
+    - 页面复用同一份 `assets/diagrams/render.html`，worker 在 DOCUMENT_START 注入
+      shim 把 `window.webkit.messageHandlers` 包成 `window.flutter_inappwebview.callHandler`，
+      所以 **render.html 不需要为 Linux 改一行**。改 render.html 时三个平台一起验。
+    - worker 是**离屏 GTK 窗口**（1×1、透明、挪到 -10000,-10000），WebKitGTK 必须有图形
+      会话：没有 `DISPLAY` / `WAYLAND_DISPLAY` 时 `probeDiagramEngine()` 直接返回
+      `missingDisplay`，不去拉起进程。纯无头环境跑集成测试用 `xvfb-run`。
+    - 构建机没装 `libwebkit2gtk-4.1-dev` 时 CMake 只打一条 STATUS 并跳过 worker，
+      主程序照常构建；运行期 `probeDiagramEngine()` 返回 `missingWorker`，
+      界面提示「安装包里缺少图表编译组件」，**不要把这条退化路径删掉**。
+    - 崩溃 / 超时（TikZ 180s、WaveDrom 45s）都会杀掉 worker，下次渲染自动重启；
+      主进程退出时 stdin 收到 HUP，worker 自己 `gtk_main_quit`，不留孤儿进程。
+  - **其余平台的限制**：iOS / macOS / Web 没有图表宿主（`isDiagramEngineSupported` 为
+    false），此时渲染源码 + 「当前平台暂不支持该图表渲染」提示。不要把这条退化路径删掉。
   - 只认 info string：TikZ 认 `tikz` / `{tikz}`，WaveDrom 认 `wavedrom` / `{wavedrom}` /
     `wave` / `{wave}` / `wavedrom-json`（大小写不敏感）；不认识的标记按普通代码块渲染。
   - **TikZ 源码允许四种写法**（`normalizeTikzSource` 统一补齐）：裸图形命令

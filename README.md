@@ -45,7 +45,7 @@ PieNote 是一个 **Markdown 笔记客户端**（Android + Linux/Windows 桌面�
 | 阅读预览 | 标题/代码块/表格/引用/列表渲染；`[[双链]]` 点击跳转；外链交给系统浏览器；任务复选框可勾选；代码块可点按复制；正文可跨段落、跨小节连续选择并一次复制 |
 | 代码块 | 围栏代码块按语法高亮（40 余种常用语言，未收录的语言与纯文本退回单色），等宽铺满正文，右上角显示语言角标；点角标（或只读场景点整块）复制代码，角标就地变「已复制」；横向滚动看超长行 |
 | LaTeX 公式 | 行内 `$...$` 与块级 `$$...$$` 就地排版成公式（`flutter_math_fork`，纯 Dart，不联网）；` ```math ` / ` ```latex ` 代码块按块级公式渲染，带语言角标与复制按钮；解析失败保留源码并说明原因 |
-| TikZ / WaveDrom 图表 | ` ```tikz ` 用 TikZJax（TeX → WASM → SVG）编译，` ```wavedrom ` 用 WaveDrom 画数字时序图；两者在一个不可见的 WebView 里串行编译，产物做内存 + 磁盘缓存（同一源码 + 主题只编译一次），浅色/深色主题自动跟随，可「查看大图」缩放，失败退回源码 + 原因 |
+| TikZ / WaveDrom 图表 | ` ```tikz ` 用 TikZJax（TeX → WASM → SVG）编译，` ```wavedrom ` 用 WaveDrom 画数字时序图；两者在一个不可见的 WebView 里串行编译（Linux 上是独立的 worker 子进程），产物做内存 + 磁盘缓存（同一源码 + 主题只编译一次），浅色/深色主题自动跟随，可「查看大图」缩放，失败退回源码 + 原因 |
 | 大纲 | 按 ATX 标题生成层级大纲（跳过代码块）；点标题在三种视图里跳转，编辑时跟随光标、阅读时跟随滚动高亮当前标题；有子标题的条目可单独折叠（箭头随状态旋转），标题栏的图标按钮可一键「全部折叠 / 全部展开」；宽 ≥ 1080 为右侧侧栏（侧栏宽度可拖拽调整、双击恢复默认），否则为底部面板 |
 | 搜索 | 调用后端 `/api/search`，支持文本 / 语义检索、按笔记本限定范围、防抖搜索 |
 | 来源 | 列表 + 处理状态胶囊（自动轮询）、添加链接/文本/文件来源、正文与洞见详情、重命名/删除/失败重试、可选向量化 |
@@ -63,7 +63,8 @@ PieNote 是一个 **Markdown 笔记客户端**（Android + Linux/Windows 桌面�
 - `flutter_secure_storage`（Android Keystore / Linux 系统密钥环 / Windows 凭据管理器）保存密码，`shared_preferences` 保存地址与主题
 - `flutter_markdown_plus` 渲染 Markdown，`url_launcher` 打开外链，`file_selector` 选择本地文件作为来源
 - `flutter_math_fork` 排版 LaTeX 公式（纯 Dart，不依赖 WebView / 网络）
-- `flutter_inappwebview` 提供常驻无头 WebView 编译 TikZ / WaveDrom，`full_svg_flutter` 渲染
+- `flutter_inappwebview` 提供常驻无头 WebView 编译 TikZ / WaveDrom（Android / Windows），
+  Linux 由 `linux/diagram_worker/` 的子进程 + 系统 WebKitGTK 承担，`full_svg_flutter` 渲染
   产物 SVG（含 `<text>` 与 `@font-face`，官方 `flutter_svg` 不支持文本），
   `crypto` 生成缓存键、`path_provider` + `path` 落磁盘缓存
 
@@ -246,9 +247,12 @@ Windows 的 `app_icon.ico`，以及桌面窗口图标与配置页 Logo 用的
 - **公式**：只支持 `flutter_math_fork` 覆盖的 TeX 子集（KaTeX 风格），不支持的宏会显示
   「公式渲染失败，已显示源码：…」并保留原文；行内 `$...$` 不跨行、必须成对，
   `$5` / `$1,000` 这类金额不会被误当成公式；`\$` 是转义；公式里的 Markdown 标记不再二次解析；
-- **TikZ / WaveDrom 依赖 WebView**：`flutter_inappwebview` 官方实现只有
-  Android / Windows，**Linux 桌面端会退化为「源码 + 当前平台暂不支持」提示**
-  （公式与 Mermaid 不受影响）。首次渲染 TikZ 要加载 TeX 引擎（约十几秒，界面上有提示），
+- **TikZ / WaveDrom 需要 WebView 宿主**：Android / Windows 用 `flutter_inappwebview`，
+  Linux 桌面端用安装包里自带的 `pie_note_diagram_worker` 子进程（链接系统的
+  **WebKitGTK 4.1**，即 `libwebkit2gtk-4.1-0`，Ubuntu/Debian 一般已预装）——
+  三者表现一致，都**不联网**。Linux 上缺这个运行库、缺 worker 或没有图形会话时，
+  才退化为「源码 + 提示」（公式与 Mermaid 完全不受影响）。
+  首次渲染 TikZ 要加载 TeX 引擎（约十几秒，界面上有提示），
   之后引擎常驻、同源码 + 主题直接命中缓存；缓存放在应用支持目录的 `diagram_cache/`
   （内存 24 条 / 6 MB，磁盘 96 个文件 / 64 MB，超限按修改时间淘汰）；
 - **TikZ 源码可以只写图形命令**：` ```tikz ` 里直接写 `\draw ...;` / `\node ...;`
