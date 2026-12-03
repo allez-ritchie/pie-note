@@ -38,7 +38,7 @@ LaTeX 公式（`$...$` / `$$...$$` / ` ```math `）用 `flutter_math_fork` 排�
 （TikZJax / WaveDrom 运行时全部离线放在 `assets/diagrams/`）编译成 SVG，再用
 `full_svg_flutter` 渲染（支持 `<text>` 与 `@font-face`，官方 `flutter_svg` 不支持），
 产物按 `SHA-256(源码 + 主题)` 落缓存（`crypto` / `path_provider` / `path`），
-选择本地文件与「导出 PDF」的保存位置用 `file_selector`，PDF 生成用 `pdf`
+选择本地文件与「导出 PDF」的保存位置用 `file_selector`，PDF 生成用 `pdf`，块公式转 SVG 用 `katex_dart`
 （手写组件树，纯 Dart、不联网），移动端走 `share_plus` 分享面板，
 中西文字体随 App 打包在 `assets/fonts/`（GB2312 子集）。
 
@@ -209,7 +209,7 @@ multipart/form-data**（`/api/sources/json` 是只支持文本的 legacy 端点�
 | `lib/ui/notes/diagram_renderer.dart` | 图表渲染门面：缓存 → 引擎编译 → TikZ 注入 `@font-face` + 按主题反色 → 回写缓存；同键并发请求共享同一个 Future。 |
 | `lib/ui/notes/markdown_diagram_block.dart` | TikZ / WaveDrom 代码块的 widget：渲染中 / 平台不支持 / 失败三种退化状态、`full_svg_flutter` 绘制、按正文宽度缩放再横向滚动、「查看大图」`InteractiveViewer` 弹窗。 |
 | `lib/ui/notes/markdown_outline.dart` | 大纲纯函数：ATX 标题解析（跳过围栏代码块）、当前标题定位、按标题分节、父子关系与折叠可见性（`headingHasChildren` / `headingAncestorIndexes` / `visibleOutlineHeadings` / `collapsibleHeadingIndexes`），以及正文目录锚点解析（`decodeAnchorFragment` / `findHeadingByAnchor`）。 |
-| `lib/ui/notes/note_pdf_export.dart` / `pdf_export_dialog.dart` / `pdf_export_strings.dart` | 导出 PDF：`PdfExportOptions`、`NotePdfFonts`、`pdfLineSplitter`（CJK 断行 + 避头尾）、`buildNotePdf`（AST → `pdf` 组件树）、`saveNotePdf`（桌面另存 / 移动端分享）、设置表单与文案。 |
+| `lib/ui/notes/note_pdf_export.dart` / `note_pdf_figures.dart` / `pdf_export_dialog.dart` / `pdf_export_strings.dart` | 导出 PDF：选项 / 字体 / CJK 断行 / `buildNotePdf`（AST → `pdf` 组件树）/ 图表块位图化（`PdfFigureAssets`）/ 另存或分享 / 表单与文案。 |
 | `lib/ui/notes/notes_outline_panel.dart` | 大纲面板：宽窗口右侧侧栏 / 窄窗口底部面板，点标题回调跳转；自带折叠状态（单个标题 + 全部折叠/展开）。 |
 | `lib/ui/notes/markdown_toolbar.dart` / `markdown_actions.dart` | Markdown 快捷工具条及其纯文本编辑操作（源码/段落共用）。 |
 | `lib/ui/search/search_screen.dart` | 全文/向量搜索页。 |
@@ -748,26 +748,23 @@ build(android): 放行局域网明文 HTTP 后端地址
     `RawImage`（后者的 `RenderImage` 会自己 dispose 传进去的图）。
     缓存上限：12 条、最长边 4096px、总像素 16384×1024，按 dpr 放大后仍在此范围内
     才烘，超出/非法尺寸直接退回矢量绘制。
-  - **「查看大图」弹窗不烘光栅图**：那里卖的是 10× 放大仍然锐利，位图会糊；
-    它只包一层 `RepaintBoundary`（缩放/平移只改合成层变换矩阵，不重放 painter）。
-  - 已知限制：图表不参与正文选区；图内节点不可点击跳转；
-    WaveDrom 的 JSON5 解析失败信息来自 json5.js，原文透出。
+  - **「查看大图」弹窗不烘光栅图**（10× 放大要锐利）：只包一层 `RepaintBoundary`。
+  - 已知限制：图表不参与正文选区；图内节点不可点击跳转；WaveDrom 的 JSON5 错误原文透出。
 - **导出 PDF**：编辑器⋯菜单「导出为 PDF」弹设置表单（含标题 / 页面尺寸 / 横向 / 页边距 / 缩放），
   把 Markdown AST 手写成 `pdf` 组件树（`note_pdf_export.dart`），纯 Dart、不联网，
   导出**编辑器当前正文**（含未保存改动）。字体是 `assets/fonts/` 的 5 个 GB2312 子集
   （Noto Sans SC 400/700 + Mono 400/700 + Italic），缺字形时 `pdf` 包只画方框、不报错；
   扩子集用 fontTools，**不要**改用系统字体。中文断行必须传 `pdfLineSplitter` 且样式
   `wordSpacing: 0`；横向打印**交换页面宽高**，不要用 `pw.PageOrientation.landscape`
-  （会把内容旋转 90°）。代码块导出为纯文本；mermaid / tikz / wavedrom / 公式块按源码导出；
+  （会把内容旋转 90°）。代码块导出为纯文本；mermaid / tikz / wavedrom / 公式块先经
+  `note_pdf_figures.dart` 渲染成位图再嵌入，失败或平台不支持时退回源码 + 灰色说明；
   图片占位 `［图片：alt］`；表头跨页 `pw.TableRow(repeat: true)`；复选框 `pw.CustomPaint` 自绘。
-  落盘：桌面 `getSaveLocation`，移动端临时文件 + `share_plus`；分页靠 `pw.MultiPage(maxPages: 400)`。
+  落盘：桌面 `getSaveLocation`，移动端临时文件 + `share_plus`；分页 `pw.MultiPage(maxPages: 400)`。
 - **不做冲突合并**：同一笔记被多处同时修改时，后保存的覆盖先保存的。
 - **AI 能力全部由后端承担**：本 App 只调用 Open Notebook 的
   `/api/chat/*`（笔记本对话）与 `/api/sources/*`（来源处理 / 洞见 / 向量化），
   不内置任何模型配置、密钥或本地推理；模型选择只是把 `model_override`
   （`model:<id>`）透传给后端，后端未注册模型或额度不足时把错误原样提示给用户。
-- **对话不是流式**：后端 `/api/chat/execute` 同步返回完整回答，
-  客户端只能在等待期间显示「AI 正在回答…」，没有逐字输出。
-- **桌面端做 Linux 与 Windows**：`linux/` 与 `windows/` 两个平台工程都已纳入版本管理，
-  并各自在对应系统上验证过 release 构建；**macOS 未承诺**，需要时在 Mac 上
-  `flutter create --platforms=macos .` 后自行验证。
+- **对话不是流式**：`/api/chat/execute` 同步返回完整回答，等待期只能显示「AI 正在回答…」。
+- **桌面端做 Linux 与 Windows**：两个平台工程都已纳入版本管理并验证过 release 构建；
+  **macOS 未承诺**，需要时 `flutter create --platforms=macos .` 后自行验证。

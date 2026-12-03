@@ -23,6 +23,8 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 
 import '../common/app_platform.dart';
+import 'markdown_math.dart' show MathBlockSyntax, kMathBlockTag;
+import 'note_pdf_figures.dart';
 import 'pdf_export_strings.dart';
 
 
@@ -313,9 +315,18 @@ Future<Uint8List> buildNotePdf({
   required String markdown,
   required PdfExportOptions options,
   NotePdfFonts? fonts,
+  PdfFigureAssets? figures,
 }) async {
   final resolved = fonts ?? await NotePdfFonts.load();
-  final renderer = NotePdfRenderer(fonts: resolved, options: options);
+  // 图表（mermaid / 公式 / tikz / wavedrom）必须先异步渲染完，才能同步构建
+  // 组件树；预渲染失败只会让那一块退回源码，不会影响整篇导出。
+  final assets =
+      figures ?? await PdfFigureAssets.collect(markdown, bodyEm: 10.5 * options.scaleFactor);
+  final renderer = NotePdfRenderer(
+    fonts: resolved,
+    options: options,
+    figures: assets,
+  );
   final doc = pw.Document(title: title.trim().isEmpty ? null : title.trim());
   doc.addPage(
     pw.MultiPage(
@@ -349,10 +360,17 @@ class _Palette {
 /// 与 `markdown_view.dart` 一样用 `markdown` 包解析（GFM 扩展），
 /// 但不复用 Flutter 侧的分块逻辑：PDF 需要的是「块 → 组件」的映射。
 class NotePdfRenderer {
-  NotePdfRenderer({required this.fonts, required this.options});
+  NotePdfRenderer({
+    required this.fonts,
+    required this.options,
+    this.figures = const PdfFigureAssets.empty(),
+  });
 
   final NotePdfFonts fonts;
   final PdfExportOptions options;
+
+  /// 预先渲染好的图表（mermaid / 公式 / tikz / wavedrom）。
+  final PdfFigureAssets figures;
 
   /// 正文字号（10.5pt 按缩放比例伸缩）。
   double get _em => 10.5 * options.scaleFactor;
@@ -433,6 +451,9 @@ class NotePdfRenderer {
     final document = md.Document(
       extensionSet: md.ExtensionSet.gitHubFlavored,
       encodeHtml: false,
+      // 块级 `$$...$$` 要靠这个语法变成 kMathBlockTag 节点，才能像正片一样
+      // 渲染成公式而不是普通段落文字。
+      blockSyntaxes: [MathBlockSyntax()],
     );
     widgets.addAll(_blocks(document.parse(markdown)));
     if (widgets.isEmpty) {
@@ -465,6 +486,7 @@ class NotePdfRenderer {
     'blockquote',
     'table',
     'hr',
+    kMathBlockTag,
   };
 
   bool _isBlock(md.Node node) => node is md.Element && _blockTags.contains(node.tag);
@@ -540,7 +562,18 @@ class NotePdfRenderer {
       case 'ol':
         return _list(element, indent: indent, insideQuote: insideQuote);
       case 'pre':
+        final figure = _codeFigure(element);
+        if (figure != null) return [_figureBlock(figure, indent: indent)];
         return [_codeBlock(element)];
+      case kMathBlockTag:
+        final blockFigure = figures.lookup(
+          PdfFigureKind.math,
+          (element.attributes['tex'] ?? '').trim(),
+        );
+        if (blockFigure != null) {
+          return [_figureBlock(blockFigure, indent: indent)];
+        }
+        return const [];
       case 'blockquote':
         return [_blockquote(element, indent: indent)];
       case 'table':
@@ -797,6 +830,61 @@ class NotePdfRenderer {
 
   // -- 代码块 / 引用 --------------------------------------------------------
 
+  /// 代码块如果是图表（mermaid / 公式 / tikz / wavedrom），返回预渲染结果。
+  PdfFigure? _codeFigure(md.Element pre) {
+    final kind = pdfFigureKindOf(pre);
+    if (kind == null) return null;
+    return figures.lookup(kind, pdfFigureSourceOf(pre));
+  }
+
+  /// 图表块：等比缩放到正文宽度内、居中，下方留出与段落一致的空隙。
+  ///
+  /// 渲染失败（平台不支持 WebView、源码写错）时**不静默**：退回等宽源码，
+  /// 并在上方加一行灰色说明，与 App 内的退化表现保持一致。
+  pw.Widget _figureBlock(PdfFigure figure, {double indent = 0}) {
+    if (!figure.hasImage) {
+      final reason = figure.error ?? '渲染失败';
+      return pw.Padding(
+        padding: pw.EdgeInsets.only(left: indent),
+        child: pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.Padding(
+              padding: pw.EdgeInsets.only(bottom: _em * 0.28),
+              child: _richText(
+                [md.Text(PdfExportStrings.figureFallback(reason))],
+                _bodyStyle.copyWith(
+                  color: _Palette.muted,
+                  fontSize: _em * 0.86,
+                ),
+              ),
+            ),
+            _codeBlockSource(figure.source),
+          ],
+        ),
+      );
+    }
+    final available = math.max(_contentWidth - indent, _em);
+    final scale = figure.width <= available
+        ? 1.0
+        : (available / figure.width).clamp(0.0, 1.0);
+    return pw.Container(
+      width: _contentWidth,
+      padding: pw.EdgeInsets.only(
+        left: indent,
+        top: _em * 0.3,
+        bottom: _em * 0.85,
+      ),
+      child: pw.Center(
+        child: pw.Image(
+          pw.MemoryImage(figure.png!),
+          width: figure.width * scale,
+          height: figure.height * scale,
+        ),
+      ),
+    );
+  }
+
   String _codeText(md.Element pre) {
     final code = pre.children?.whereType<md.Element>().firstWhere(
       (element) => element.tag == 'code',
@@ -819,7 +907,12 @@ class NotePdfRenderer {
 
   /// 代码块：一行一个组件，跨页时背景连续（整块作为一个 Column 可以分页）。
   pw.Widget _codeBlock(md.Element pre) {
-    final text = _codeText(pre).replaceAll('\r\n', '\n');
+    return _codeBlockSource(_codeText(pre));
+  }
+
+  /// 把一段原始文本按代码块排版（图表渲染失败时也走这里输出源码）。
+  pw.Widget _codeBlockSource(String source) {
+    final text = source.replaceAll('\r\n', '\n');
     final lines = text.split('\n');
     while (lines.isNotEmpty && lines.last.trim().isEmpty) {
       lines.removeLast();

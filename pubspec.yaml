@@ -51,6 +51,10 @@ dependencies:
   # 导出为 PDF：纯 Dart 的 PDF 排版与生成（含 TTF 字体嵌入），
   # 不依赖 WebView / 网络，见 lib/ui/notes/note_pdf_export.dart。
   pdf: ^3.13.1
+  # 导出 PDF 时把 ```math / ```latex 代码块与 mermaid 图里的公式转成 SVG
+  # （KaTeX 排版，纯 Dart）。它是 mermaid_core 的传递依赖，这里显式声明
+  # 才能在 lib/ 里直接 import，见 lib/ui/notes/note_pdf_figures.dart。
+  katex_dart: ^0.1.1
   # 移动端导出 PDF 后通过系统分享面板保存 / 发送（桌面端用 file_selector 另存）。
   share_plus: ^13.3.1
   cupertino_icons: ^1.0.9

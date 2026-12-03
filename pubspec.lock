@@ -480,7 +480,7 @@ packages:
     source: hosted
     version: "1.0.0"
   katex_dart:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: katex_dart
       sha256: "9ffb18e394a3817f4cdfa04fd497ca30d3e3b45661e3e17f7705b8ae68dd5be9"

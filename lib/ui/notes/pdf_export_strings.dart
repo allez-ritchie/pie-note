@@ -40,6 +40,8 @@ class PdfExportStrings {
 
   // 导出过程 / 结果
   static const String generating = '正在生成 PDF…';
+  /// 图表块（mermaid / 公式 / tikz / wavedrom）渲染失败时的说明行。
+  static String figureFallback(String reason) => '图表渲染失败，已导出源码：$reason';
   static const String saveDialogTitle = '保存 PDF';
   static String savedToast(String path) => 'PDF 已导出：$path';
   static const String sharedToast = 'PDF 已生成，请在分享面板选择保存位置';
