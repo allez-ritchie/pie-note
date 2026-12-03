@@ -745,6 +745,24 @@ build(android): 放行局域网明文 HTTP 后端地址
     （`injectSvgFontFaces`），由 `full_svg_flutter` 注册字体后才会画出真字形；
     不要换成官方 `flutter_svg`（不支持 `<text>`，字全丢）。
   - 失败**不静默**：显示「图表渲染失败，已显示源码：…」并保留源码，同时隐藏「查看大图」。
+  - **正文里的图表必须先光栅化再贴图**（`markdown_diagram_block.dart` 的 `_DiagramSvgView`
+    → `DiagramRasterView` / `DiagramRasterCache`）：`full_svg_flutter` 的
+    `AnimatedSvgPainter.shouldRepaint` **恒为 true**，painter 又随每次 build 重建，
+    所以整棵 SVG 树（含每个 `<text>` 一个 Paragraph）会在**每一帧滚动和每一次重建**
+    时重画——实测一张 WaveDrom 规模（120 path / 60 text）的图单次重画 9.49ms，
+    滚动时掉帧、输入时卡顿。烘成 `ui.Image` 后滚动 20 帧的 SVG 重画次数是 **0**，
+    只有首次 / 尺寸变 / dpr 变 / 主题变才重新烘一次（几毫秒）。
+    **不要**把它改回直接 `AnimatedSvgPicture`：单加 `RepaintBoundary` 只能挡住
+    滚动那条路径，父级 rebuild（逐字输入）依然会标脏重画。
+  - **`DiagramRasterCache` 交出的是 `clone()` 句柄**：缓存被 LRU 淘汰时会 dispose
+    自己那份，若把同一对象直接交给 widget，正在显示它的 widget 会拿到已释放的
+    `ui.Image`（滚回去重绘时 assert / 画不出来）。`_DiagramRasterViewState`
+    持有自己那份并在换图 / `dispose()` 时释放；也因此正文用 `CustomPaint` 而不是
+    `RawImage`（后者的 `RenderImage` 会自己 dispose 传进去的图）。
+    缓存上限：12 条、最长边 4096px、总像素 16384×1024，按 dpr 放大后仍在此范围内
+    才烘，超出/非法尺寸直接退回矢量绘制。
+  - **「查看大图」弹窗不烘光栅图**：那里卖的是 10× 放大仍然锐利，位图会糊；
+    它只包一层 `RepaintBoundary`（缩放/平移只改合成层变换矩阵，不重放 painter）。
   - 已知限制：图表不参与正文选区；图内节点不可点击跳转；
     WaveDrom 的 JSON5 解析失败信息来自 json5.js，原文透出。
 - **不做冲突合并**：同一笔记被多处同时修改时，后保存的覆盖先保存的。
