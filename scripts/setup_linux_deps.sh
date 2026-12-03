@@ -77,8 +77,27 @@ prepare_toolchain_shim() {
 prepare_toolchain_shim
 
 # 系统已装开发包时无需再下载 libsecret。
-if pkg-config --exists libsecret-1 2>/dev/null; then
+have_libsecret() { pkg-config --exists libsecret-1 2>/dev/null; }
+have_webkit() { pkg-config --exists webkit2gtk-4.1 2>/dev/null; }
+
+# 图表 worker 的依赖提示：缺了不阻断主程序构建（CMake 会跳过 worker，
+# App 里图表退化成源码 + 提示），所以这里只警告、不失败。
+warn_webkit() {
+  cat >&2 <<'EOF'
+[linux-deps] 未找到 WebKitGTK 4.1 的开发文件（pkg-config 无法解析 webkit2gtk-4.1）。
+[linux-deps] 这不影响主程序构建，但 TikZ / WaveDrom 图表将无法渲染
+[linux-deps] （pie_note_diagram_worker 会被跳过）。安装开发文件后重新构建即可：
+[linux-deps]     Debian/Ubuntu: sudo apt install libwebkit2gtk-4.1-dev
+[linux-deps]     Fedora:        sudo dnf install webkit2gtk4.1-devel
+[linux-deps]     Arch:          sudo pacman -S webkit2gtk-4.1
+EOF
+}
+
+if have_libsecret; then
   log "已检测到系统 libsecret-1（$(pkg-config --modversion libsecret-1)），无需额外下载。"
+  if ! have_webkit; then
+    warn_webkit
+  fi
   print_env >&2
   exit 0
 fi
@@ -160,4 +179,7 @@ PKG_CONFIG_PATH="${PKG_DIR}" pkg-config --exists libsecret-1 || {
 }
 
 log "完成（libsecret-1 $(PKG_CONFIG_PATH="${PKG_DIR}" pkg-config --modversion libsecret-1)）。构建/运行前设置："
+if ! have_webkit; then
+  warn_webkit
+fi
 print_env >&2
