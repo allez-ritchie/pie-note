@@ -266,6 +266,12 @@ class _UnsupportedPlatform {
   const _UnsupportedPlatform();
 }
 
+/// 正文里的图表：按正文宽度等比缩放，超宽时内部横向滚动。
+///
+/// 滚动卡顿的修复点就在这里——图表先被光栅化成一张 `ui.Image`
+/// （见 `DiagramRasterCache`），之后滚动 / 逐字输入时只剩一次贴图；
+/// 只有首次显示、尺寸变化、设备像素比变化或主题切换（SVG 内容变）
+/// 才会重新烘一次。光栅图没就绪时仍用矢量绘制兜住首帧。
 class _DiagramSvgView extends StatelessWidget {
   const _DiagramSvgView({required this.svg, this.onTap});
 
@@ -284,10 +290,11 @@ class _DiagramSvgView extends StatelessWidget {
         final width = natural.width * scale;
         final height = natural.height * scale;
 
-        Widget picture = SizedBox(
+        Widget picture = DiagramRasterView(
+          svg: svg,
           width: width,
           height: height,
-          child: fsvg.AnimatedSvgPicture.string(
+          vectorBuilder: (context) => fsvg.AnimatedSvgPicture.string(
             svg,
             width: width,
             height: height,
@@ -447,6 +454,11 @@ class _DiagramHeaderButton extends StatelessWidget {
 }
 
 /// 「查看大图」弹窗：SVG 是矢量的，放大不糊；支持滚轮 / 捏合缩放与拖动。
+///
+/// 这里**不**做光栅化：弹窗的卖点就是放到 10× 仍然锐利，烘成固定分辨率的
+/// 位图会变糊。改用 `RepaintBoundary` 圈住画面即可——缩放 / 平移只改变
+/// 合成层的变换矩阵，不去重放 `AnimatedSvgPainter`（它的 `shouldRepaint`
+/// 恒为 true，不隔离的话每拖一次就把整棵 SVG 树重画一遍）。
 class DiagramViewerDialog extends StatelessWidget {
   const DiagramViewerDialog({
     super.key,
@@ -512,11 +524,13 @@ class DiagramViewerDialog extends StatelessWidget {
                   child: SizedBox(
                     width: natural.width * 2,
                     height: natural.height * 2,
-                    child: fsvg.AnimatedSvgPicture.string(
-                      svg,
-                      width: natural.width * 2,
-                      height: natural.height * 2,
-                      fit: BoxFit.contain,
+                    child: RepaintBoundary(
+                      child: fsvg.AnimatedSvgPicture.string(
+                        svg,
+                        width: natural.width * 2,
+                        height: natural.height * 2,
+                        fit: BoxFit.contain,
+                      ),
                     ),
                   ),
                 ),
