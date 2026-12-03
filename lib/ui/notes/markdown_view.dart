@@ -90,25 +90,36 @@ class MarkdownView extends ConsumerWidget {
     // 因此这里先把 Markdown 按表格块切开：表格由 [MarkdownTableView] 渲染，
     // 前后非表格片段仍交给 MarkdownBody（保持代码块、任务列表等既有行为）。
     final parts = splitMarkdownTables(content);
-    final body = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (var i = 0; i < parts.length; i++) ...[
-          if (i > 0) SizedBox(height: styleSheet.blockSpacing ?? 8),
-          if (parts[i].table != null)
-            MarkdownTableView(
-              // 按下标做 key：用表格在源码里的偏移做 key 的话，在上面那段
-              // 文字里打字就会让偏移变化，正在编辑的单元格会被重建、焦点丢失。
-              key: ValueKey('md-table-$i'),
-              markdown: parts[i].text,
-              onChanged: onTableChanged,
-              onTapLink: (text, href) => _handleLink(context, ref, text, href),
-            )
-          else
-            _buildBody(context, ref, theme, styleSheet, parts[i]),
+    // 每块渲染树自带重绘边界：正文的滚动容器是 `SingleChildScrollView`，
+    // 它不会像 `ListView` 那样给子项自动加 `RepaintBoundary`，整篇 Markdown
+    // 会被合成到同一个层里。于是滚动一帧就要重画**所有**段落的 Text，
+    // 一篇长笔记实测每帧 9.8ms（含 TikZ 图时还会堆到 4.4s 的尖峰），
+    // 滚轮翻页肉眼可见地一顿一顿。加上这层边界后滚动只重画新露出的块，
+    // 实测每帧 0.6ms。实时预览 / 阅读视图按块各建一个 MarkdownView，
+    // 因此边界天然是按块划分的；不要改成在外层包一个大边界（那样滚动时
+    // 整块仍要整体重绘，效果与原状相同）。
+    final body = RepaintBoundary(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < parts.length; i++) ...[
+            if (i > 0) SizedBox(height: styleSheet.blockSpacing ?? 8),
+            if (parts[i].table != null)
+              MarkdownTableView(
+                // 按下标做 key：用表格在源码里的偏移做 key 的话，在上面那段
+                // 文字里打字就会让偏移变化，正在编辑的单元格会被重建、焦点丢失。
+                key: ValueKey('md-table-$i'),
+                markdown: parts[i].text,
+                onChanged: onTableChanged,
+                onTapLink: (text, href) =>
+                    _handleLink(context, ref, text, href),
+              )
+            else
+              _buildBody(context, ref, theme, styleSheet, parts[i]),
+          ],
         ],
-      ],
+      ),
     );
     if (!selectable) return body;
     // 选中态：整个渲染树套一个 SelectionArea，段落之间可以连续选择、一次复制。

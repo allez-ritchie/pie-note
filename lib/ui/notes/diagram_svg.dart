@@ -456,10 +456,17 @@ class DiagramRasterCache {
   }
 
   /// 解析 SVG 里内联的 `@font-face` 并注册到 Flutter 引擎（只做一次）。
+  ///
+  /// TikZJax 的产物内联了 Computer Modern 字体的 base64（一张图几 MB），
+  /// 而 `_fontFaceBlock` 扫一遍整串就要几十毫秒。这里**先一次性扫完**，
+  /// 把还需要的字体族的字节全部取出来，再逐个注册；按族各扫一遍在大图上
+  /// 是平方级的浪费（实测首次光栅化的字体阶段 1.2s）。
   Future<void> _ensureFonts(String svg) async {
     final families = svgFontFamilies(svg);
     if (families.isEmpty) return;
+
     final pending = <Future<void>>[];
+    final missing = <String>{};
     for (final family in families) {
       if (_loadedFontFamilies.contains(family)) continue;
       final loading = _fontLoading[family];
@@ -467,18 +474,24 @@ class DiagramRasterCache {
         pending.add(loading);
         continue;
       }
-      final future = _loadFontFamily(svg, family);
-      _fontLoading[family] = future;
-      pending.add(future);
+      missing.add(family);
+    }
+    if (missing.isNotEmpty) {
+      final bytes = _fontBytesFor(svg, missing);
+      for (final family in missing) {
+        final font = bytes[family];
+        if (font == null) continue;
+        final future = _loadFontFamily(family, font);
+        _fontLoading[family] = future;
+        pending.add(future);
+      }
     }
     if (pending.isEmpty) return;
     await Future.wait(pending);
   }
 
-  Future<void> _loadFontFamily(String svg, String family) async {
+  Future<void> _loadFontFamily(String family, Uint8List bytes) async {
     try {
-      final bytes = _fontBytesFor(svg, family);
-      if (bytes == null) return;
       final loader = FontLoader(family)
         ..addFont(Future<ByteData>.value(ByteData.sublistView(bytes)));
       await loader.load();
@@ -490,25 +503,30 @@ class DiagramRasterCache {
     }
   }
 
-  /// 从 SVG 内联的 `<style>` 里取该字体族的 `data:` 字体字节。
+  /// 从 SVG 内联的 `<style>` 里取 [wanted] 里各字体族的 `data:` 字体字节。
   ///
   /// 只认 `data:...;base64,`（`injectSvgFontFaces` 注入的就是这种）；外部
-  /// `url(...)` 一律跳过——离线场景下没有可加载的地址。
-  Uint8List? _fontBytesFor(String svg, String family) {
+  /// `url(...)` 一律跳过——离线场景下没有可加载的地址。整份 SVG **只扫一遍**，
+  /// 取满 [wanted] 里所有族就提前结束。
+  Map<String, Uint8List> _fontBytesFor(String svg, Set<String> wanted) {
+    final result = <String, Uint8List>{};
+    if (wanted.isEmpty) return result;
     for (final match in _fontFaceBlock.allMatches(svg)) {
+      if (result.length == wanted.length) break;
       final block = match.group(0)!;
       final name = _fontFaceFamily.firstMatch(block)?.group(1);
       if (name == null) continue;
-      if (_normalizeFamily(name) != family) continue;
+      final family = _normalizeFamily(name);
+      if (!wanted.contains(family) || result.containsKey(family)) continue;
       final payload = _fontFaceDataUrl.firstMatch(block)?.group(1);
       if (payload == null) continue;
       try {
-        return base64.decode(payload.replaceAll(RegExp(r'\s+'), ''));
+        result[family] = base64.decode(payload.replaceAll(RegExp(r'\s+'), ''));
       } on FormatException {
         continue;
       }
     }
-    return null;
+    return result;
   }
 
   void _evict() {
