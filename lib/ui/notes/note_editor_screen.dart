@@ -24,7 +24,10 @@ import 'markdown_outline.dart';
 import 'markdown_tasks.dart';
 import 'markdown_toolbar.dart';
 import 'markdown_view.dart';
+import 'note_pdf_export.dart';
 import 'notes_outline_panel.dart';
+import 'pdf_export_dialog.dart';
+import 'pdf_export_strings.dart';
 
 enum _LeaveAction { save, discard, cancel }
 
@@ -54,8 +57,8 @@ class OutlineLayout {
 /// - [reading] 阅读视图：只渲染不可编辑，任务复选框仍可勾选。
 enum EditorViewMode { live, source, reading }
 
-/// 编辑页⋯菜单项（置顶 / 移至笔记本 / 创建副本 / 删除）。
-enum _EditorAction { pin, move, duplicate, delete }
+/// 编辑页⋯菜单项（置顶 / 移至笔记本 / 创建副本 / 导出 PDF / 删除）。
+enum _EditorAction { pin, move, duplicate, exportPdf, delete }
 
 /// 笔记编辑器：编辑 / 预览双模式，新建与编辑共用。
 ///
@@ -391,6 +394,54 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen>
     } catch (error) {
       if (!mounted) return;
       _showToast('${NotesStrings.duplicateFailed}：${describeError(error)}', error: true);
+    } finally {
+      if (mounted) setState(() => _actionBusy = false);
+    }
+  }
+
+  /// 把当前编辑内容导出成 PDF（前端本地排版，不经过后端）。
+  ///
+  /// 导出的是编辑器里**此刻**的内容（含未保存修改），而不是后端的旧正文：
+  /// 用户点导出时看到的就是他要的那一版。正文为空时没有可导出的内容，
+  /// 直接提示而不是生成一张空白页。
+  Future<void> _exportPdf() async {
+    final title = _titleController.text.trim().isEmpty
+        ? EditorStrings.untitled
+        : _titleController.text.trim();
+    final markdown = _contentController.text;
+    if (markdown.trim().isEmpty) {
+      _showToast(PdfExportStrings.emptyNoteToast);
+      return;
+    }
+    final options = await showPdfExportDialog(context, noteName: title);
+    if (options == null || !mounted) return;
+    setState(() => _actionBusy = true);
+    try {
+      final fonts = await NotePdfFonts.load();
+      final bytes = await buildNotePdf(
+        title: title,
+        markdown: markdown,
+        options: options,
+        fonts: fonts,
+      );
+      final result = await saveNotePdf(
+        bytes,
+        fileName: pdfFileNameFor(title),
+      );
+      if (!mounted) return;
+      switch (result.outcome) {
+        case PdfExportOutcome.saved:
+          _showToast(PdfExportStrings.savedToast(result.path ?? ''));
+        case PdfExportOutcome.shared:
+          _showToast(PdfExportStrings.sharedToast);
+        case PdfExportOutcome.cancelled:
+      }
+    } catch (error) {
+      if (!mounted) return;
+      _showToast(
+        '${PdfExportStrings.failedToast}：${describeError(error)}',
+        error: true,
+      );
     } finally {
       if (mounted) setState(() => _actionBusy = false);
     }
@@ -841,6 +892,8 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen>
                       _moveToNotebook();
                     case _EditorAction.duplicate:
                       _duplicate();
+                    case _EditorAction.exportPdf:
+                      _exportPdf();
                     case _EditorAction.delete:
                       _delete();
                   }
@@ -877,6 +930,15 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen>
                       contentPadding: EdgeInsets.zero,
                       leading: Icon(Icons.content_copy_rounded),
                       title: Text(NotesStrings.duplicate),
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: _EditorAction.exportPdf,
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.picture_as_pdf_outlined),
+                      title: Text(PdfExportStrings.menuItem),
                     ),
                   ),
                   const PopupMenuDivider(),

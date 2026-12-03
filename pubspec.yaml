@@ -48,6 +48,11 @@ dependencies:
   path: ^1.9.1
   # Markdown 中的外链跳转浏览器（图片链接不处理）
   url_launcher: ^6.3.3
+  # 导出为 PDF：纯 Dart 的 PDF 排版与生成（含 TTF 字体嵌入），
+  # 不依赖 WebView / 网络，见 lib/ui/notes/note_pdf_export.dart。
+  pdf: ^3.13.1
+  # 移动端导出 PDF 后通过系统分享面板保存 / 发送（桌面端用 file_selector 另存）。
+  share_plus: ^13.3.1
   cupertino_icons: ^1.0.9
   file_selector: ^1.1.0
 
@@ -68,3 +73,7 @@ flutter:
     # TikZJax / WaveDrom 的引擎与字体（见 assets/diagrams/NOTICE.md）
     - assets/diagrams/
     - assets/diagrams/licenses/
+    # 导出 PDF 用的字体：Noto Sans SC（正文，GB2312 常用字 + 拉丁 + 标点）、
+    # Noto Sans Mono（代码块）、Noto Sans Italic（拉丁斜体）。都是子集，
+    # 只嵌入正文实际用到的字形，见 lib/ui/notes/note_pdf_export.dart。
+    - assets/fonts/
