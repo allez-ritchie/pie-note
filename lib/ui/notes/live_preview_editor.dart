@@ -81,6 +81,19 @@ class _LivePreviewEditorState extends State<LivePreviewEditor> {
   int? _activeStart;
   String _lastCommittedText = '';
 
+  /// 点末尾空白起新段时「补足空行」的待写内容（见 [_activateTail]）。
+  ///
+  /// 只点了一下空白、什么都没输入时它不会被写入正文，正文因此不会被标脏。
+  String _tailPad = '';
+
+  /// 这一次点按「按下时」是不是正在编辑某一段。
+  ///
+  /// 点输入框外面时，[TextField] 的 `onTapOutside` 会在**按下**时就让输入框失焦
+  /// （于是 [_deactivate] 已经把源码框收起了），随后本组件的空白手势才在抬起时
+  /// 触发。靠这个标记区分「刚收起编辑」（这次点按只该是收起）与「本来就在渲染态」
+  /// （这次点按才该在文末新起一段）。
+  bool _pointerStartedEditing = false;
+
   /// 就地编辑框内部的拖选是否还在进行（按下到抬起之间）。
   ///
   /// 桌面端用鼠标「按住左键向上跨行拖动」时，[TextField] 自己的拖选手势只会
@@ -167,6 +180,7 @@ class _LivePreviewEditorState extends State<LivePreviewEditor> {
   void _deactivate({bool scrollToTop = true}) {
     if (_activeStart == null) return;
     _resetDragState();
+    _tailPad = '';
     setState(() {
       _activeStart = null;
       _lastCommittedText = '';
@@ -185,6 +199,7 @@ class _LivePreviewEditorState extends State<LivePreviewEditor> {
     setState(() {
       _activeStart = block.start;
       _lastCommittedText = block.text;
+      _tailPad = '';
     });
     widget.onBlockActivated?.call(block);
     _blockController.value = TextEditingValue(
@@ -193,6 +208,66 @@ class _LivePreviewEditorState extends State<LivePreviewEditor> {
     );
     _blockFocus.requestFocus();
     _revealBlock(block.start);
+  }
+
+  /// 点按正文空白处：没在编辑就「在末尾新起一段」开始写，正在编辑则收起。
+  ///
+  /// 以前空白处只是「收起编辑态」，因此笔记末尾那一大片留白点下去毫无反应：
+  /// 想继续往下写只能先点最后一个段落、手动在尾部回车，或者切到源码模式。
+  /// 现在渲染态点最后一段下面的空白，等同于 Obsidian 里点正文末尾 ——
+  /// 直接在末尾接一个新段落并把光标放进去。
+  ///
+  /// 只认「落在最后一段下方」的点击：段落内部（表格、复选框、代码块）由各自的
+  /// 手势处理，万一有没接住的手势传到这里，也不该把光标挪到文末。
+  void _handleBackgroundTap(Offset globalPosition) {
+    // 按下时还在编辑：这次点按落在输入框外面，只负责收起，不在末尾另起一段
+    // （否则「点别处收起源码」会顺手在文末多出一个空段落）。
+    final wasEditing = _pointerStartedEditing;
+    _pointerStartedEditing = false;
+    if (wasEditing || _activeStart != null) {
+      _blockFocus.unfocus();
+      return;
+    }
+    if (!_isBelowLastBlock(globalPosition)) return;
+    _activateTail();
+  }
+
+  /// 点击位置是否在「最后一段下方」的留白里（没有段落时恒为 true）。
+  bool _isBelowLastBlock(Offset globalPosition) {
+    final blocks = splitMarkdownBlocks(widget.controller.text);
+    if (blocks.isEmpty) return true;
+    final box = _keyForBlock(blocks.last.start).currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return false;
+    final rect = box.localToGlobal(Offset.zero) & box.size;
+    return globalPosition.dy > rect.bottom;
+  }
+
+  /// 在正文末尾新起一个空段落并进入就地编辑。
+  ///
+  /// 末尾的空行是块间空白，不属于任何块，因此这里把它补足成「空行结尾」，
+  /// 让随后输入的文本成为**独立的一段**，而不是接在最后一段的末尾
+  /// （接着往下写时通常想要的是新段落；想接在最后一段尾部，点那一段即可）。
+  ///
+  /// 补的换行是**懒执行**的（记在 [_tailPad]）：只是点了一下空白、什么都没输入时
+  /// 正文保持原样，不会凭空把笔记标成「未保存」。
+  void _activateTail() {
+    final document = widget.controller.text;
+    final offset = document.length;
+    var pad = '';
+    if (document.trim().isNotEmpty && !document.endsWith('\n\n')) {
+      // 只差一个换行时补一个就够：Markdown 里单个换行仍是同一段，必须有**空行**
+      // 才算新段落，否则输入的内容会接进最后一段。
+      pad = document.endsWith('\n') ? '\n' : '\n\n';
+    }
+    setState(() {
+      _activeStart = offset;
+      _lastCommittedText = '';
+      _tailPad = pad;
+    });
+    _blockController.value = const TextEditingValue(
+      selection: TextSelection.collapsed(offset: 0),
+    );
+    _blockFocus.requestFocus();
   }
 
   /// 把某个块滚进视野（展开的源码输入框也用它，保证合并后光标可见）。
@@ -540,11 +615,27 @@ class _LivePreviewEditorState extends State<LivePreviewEditor> {
     // 放弃本次段落编辑，避免覆盖别人的修改。
     if (expectedEnd > document.length ||
         document.substring(start, expectedEnd) != _lastCommittedText) {
+      _tailPad = '';
       _deactivate(scrollToTop: false);
       return;
     }
     final text = _blockController.text;
     if (text == _lastCommittedText) return;
+    // 点末尾空白起的新段：第一次真正输入时才把补足的空行写进正文
+    // （只点了一下什么都没输入时正文保持原样，不会凭空标成「未保存」）。
+    if (_tailPad.isNotEmpty) {
+      final pad = _tailPad;
+      _tailPad = '';
+      widget.controller.value = TextEditingValue(
+        text: document.replaceRange(expectedEnd, expectedEnd, pad),
+        selection: TextSelection.collapsed(offset: expectedEnd + pad.length),
+      );
+      // 区间整体后移到补足的空行之后（此时是空区间），再走正常路径写入。
+      _activeStart = expectedEnd + pad.length;
+      _lastCommittedText = '';
+      _commitBlockEdit();
+      return;
+    }
     final newDocument = document.replaceRange(start, expectedEnd, text);
     _lastCommittedText = text;
     widget.controller.value = TextEditingValue(
@@ -557,62 +648,51 @@ class _LivePreviewEditorState extends State<LivePreviewEditor> {
   Widget build(BuildContext context) {
     final blocks = splitMarkdownBlocks(widget.controller.text);
     final active = _activeStart;
-    // 就地编辑框覆盖的源码区间：通常就是「一个块」，但桌面端跨段拖选会把相邻
-    // 块并进同一个输入框，此时区间覆盖多个块，这些块不能再各自渲染一遍
-    // （否则源码和渲染副本会同时出现在正文里）。
+    // 就地编辑框覆盖的源码区间是 [_activeStart, _activeStart + 已提交长度)，
+    // **不能**从分块结果反推。
+    //
+    // 以前这里用「重新分块后与区间相交的第一个块」当输入框的位置与文本，结果是
+    // 一编辑就把分块改了的场景（最典型：在行首输入 `#` 让这一行变成标题）会导致
+    // 输入框的起点、文本、Key 整体漂移一小段：接着打字时 [_commitBlockEdit]
+    // 的区间校验失败，直接判定「正文被外部改动」把编辑态收起 —— 表现为标题里
+    // 敲了 `#` 之后再也输入不进任何字符。编辑区间以活动段为准就不会漂移。
     final editEnd = active == null ? null : active + _lastCommittedText.length;
-    final liveBlocks = active == null
-        ? const <MarkdownBlock>[]
-        : blocks
-              .where(
-                (block) =>
-                    block.start < editEnd! && block.end > active,
-              )
-              .toList();
-    final liveBlock = liveBlocks.isEmpty ? null : liveBlocks.first;
-    // 正在编辑的段可能刚被删空：空块不会出现在分块结果里，但输入框必须留着，
-    // 否则焦点随块一起消失、后续退格就再也删不动上一行（Android 上必现）。
-    // 这类「空段」按纯插入位置渲染在相邻两块之间。
-    final pendingOffset = active != null && liveBlocks.isEmpty ? active : null;
 
-    // 正文被改写后偏移量会整体变化，清掉已经不存在的块的 Key，避免 Map 无限增长。
+    /// 该块是否已被输入框覆盖（覆盖的块不能再渲染一遍，否则源码与渲染副本并存）。
+    bool coveredByEditor(MarkdownBlock block) {
+      if (active == null) return false;
+      if (editEnd == active) return false; // 空编辑区间：只占一个插入位置。
+      return block.start < editEnd! && block.end > active;
+    }
+
+    // 正文被改写后偏移量会整体变化，清掉已经不存在的 Key，避免 Map 无限增长。
     final starts = {for (final block in blocks) block.start};
-    if (pendingOffset != null) starts.add(pendingOffset);
+    if (active != null) starts.add(active);
     _blockKeys.removeWhere((start, _) => !starts.contains(start));
 
-    // 编辑框里的源码（区间可能跨多个块，取整篇正文里对应的片段）。
-    final liveText = liveBlock == null
-        ? ''
-        : widget.controller.text.substring(
-            liveBlock.start,
-            (editEnd ?? liveBlock.end).clamp(liveBlock.start, widget.controller.text.length),
-          );
-    final liveStarts = {for (final block in liveBlocks) block.start};
-
     final children = <Widget>[];
-    var insertedPending = false;
     var insertedEditor = false;
+    void insertEditor() {
+      if (insertedEditor || active == null) return;
+      // 输入框里的源码就是控制器当前内容：整篇正文已经逐字符写回，
+      // 两者始终一致（跨段拖选时它覆盖多个块的源码）。
+      children.add(_buildInlineEditor(start: active, text: _blockController.text));
+      insertedEditor = true;
+    }
+
     for (var index = 0; index < blocks.length; index++) {
-      if (pendingOffset != null && !insertedPending && blocks[index].start > pendingOffset) {
-        children.add(_buildInlineEditor(start: pendingOffset, text: ''));
-        insertedPending = true;
+      // 输入框要排在它覆盖的第一个块之前（这类块的起点可能早于 active，
+      // 例如输入 `#` 把一行变成标题后，新块从 active 之后开始）。
+      if (!insertedEditor && active != null && blocks[index].end > active) {
+        insertEditor();
       }
-      // 被编辑区间覆盖的块只在区间起点渲染一次输入框，其余块整体跳过。
-      if (liveStarts.contains(blocks[index].start)) {
-        if (!insertedEditor) {
-          children.add(
-            _buildInlineEditor(start: liveBlock!.start, text: liveText),
-          );
-          insertedEditor = true;
-        }
-        continue;
-      }
+      if (coveredByEditor(blocks[index])) continue;
       children.add(_buildRenderedBlock(index, blocks[index]));
     }
-    if (pendingOffset != null && !insertedPending) {
-      children.add(_buildInlineEditor(start: pendingOffset, text: ''));
-    }
-    final editing = liveBlock != null || pendingOffset != null;
+    // 编辑区间在正文末尾（含「刚把一段删空」与「点末尾空白新建一段」）：
+    // 后面没有块可比对，输入框补在最后。
+    insertEditor();
+    final editing = active != null;
 
     if (children.isEmpty && !editing) {
       // 正文为空：保留头部（标题输入框），只在下方显示空正文占位。
@@ -651,24 +731,32 @@ class _LivePreviewEditorState extends State<LivePreviewEditor> {
           // 留白放在滚动区内，点它同样会收起展开的源码（手势在 GestureDetector 里）。
           child: EditorScrollTail(
             base: 32,
-            builder: (context, metrics) => GestureDetector(
-              // 点按渲染态的空白处收起源码；具体段落由各自的手势优先处理。
-              onTap: _blockFocus.unfocus,
-              behavior: HitTestBehavior.translucent,
-              child: SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(
-                  _horizontalPadding,
-                  8,
-                  _horizontalPadding,
-                  metrics.bottomInset,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // 标题与保存状态随正文一起滚动（参考 Obsidian：不常驻固定）。
-                    if (widget.header != null) widget.header!,
-                    ...children,
-                  ],
+            builder: (context, metrics) => Listener(
+              // 记下「按下这一刻是否正在编辑」：点输入框外面时 TextField 会在按下
+              // 时就失焦并收起源码框，等到抬起（onTapUp）已经看不出原本的状态。
+              onPointerDown: (_) =>
+                  _pointerStartedEditing = _activeStart != null,
+              child: GestureDetector(
+                // 点按正文末尾的空白处：在文末新起一段开始写（不再「点了没反应」）。
+                // 点别的空白处轻松收起展开的源码；具体段落由各自的手势优先处理。
+                onTapUp: (details) =>
+                    _handleBackgroundTap(details.globalPosition),
+                behavior: HitTestBehavior.translucent,
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(
+                    _horizontalPadding,
+                    8,
+                    _horizontalPadding,
+                    metrics.bottomInset,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // 标题与保存状态随正文一起滚动（参考 Obsidian：不常驻固定）。
+                      if (widget.header != null) widget.header!,
+                      ...children,
+                    ],
+                  ),
                 ),
               ),
             ),

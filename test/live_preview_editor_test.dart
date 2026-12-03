@@ -490,6 +490,123 @@ void main() {
     expect(controller.text, '第一段\n\n第二段');
   });
 
+  testWidgets('行首回车后再敲 `#` 建标题，仍能继续输入（编辑态不丢）', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 700);
+    addTearDown(tester.view.reset);
+    final controller = TextEditingController(
+      text: '# 第一章\n\n正文 A\n\n# 12-02\n\n正文 B\n',
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(_wrap(controller: controller));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('12-02'));
+    await tester.pumpAndSettle();
+
+    TextEditingController field() =>
+        tester.widget<TextField>(find.byType(TextField)).controller!;
+    expect(field().text, '# 12-02');
+
+    // 光标到行首回车：留下一个空行，光标在空行行首。
+    _ime(tester, '\n${field().text}', 1);
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+
+    // 光标上移到空行行首，输入 `#` —— 这一行变成标题，整篇的分块随之改变。
+    field().selection = const TextSelection.collapsed(offset: 0);
+    await tester.pumpAndSettle();
+    _ime(tester, '#${field().text}', 1);
+    await tester.pumpAndSettle();
+
+    // 关键：建完标题还能接着输入（以前这里会把编辑态收起，一个字都敲不进去）。
+    expect(find.byType(TextField), findsOneWidget);
+    _ime(tester, '# 新标题${field().text.substring(1)}', 4);
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+    expect(field().text, '# 新标题\n# 12-02');
+
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    expect(controller.text, '# 第一章\n\n正文 A\n\n# 新标题\n# 12-02\n\n正文 B\n');
+  });
+
+  testWidgets('点末尾空白处：在文末新起一段并能输入', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 700);
+    addTearDown(tester.view.reset);
+    final controller = TextEditingController(text: '第一段\n\n最后一段\n');
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(_wrap(controller: controller));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsNothing);
+
+    final last = tester.getRect(find.text('最后一段'));
+    await tester.tapAt(Offset(last.left + 20, last.bottom + 200));
+    await tester.pumpAndSettle();
+
+    // 直接出现了空白的就地输入框，光标在里面。
+    expect(find.byType(TextField), findsOneWidget);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      isEmpty,
+    );
+
+    await tester.enterText(find.byType(TextField), '新内容');
+    await tester.pumpAndSettle();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+
+    // 新内容成为独立的一段（空行分隔），原有正文保持不变。
+    expect(controller.text, '第一段\n\n最后一段\n\n新内容');
+    expect(find.byType(TextField), findsNothing);
+  });
+
+  testWidgets('只点末尾空白不输入：正文不变、不标脏', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 700);
+    addTearDown(tester.view.reset);
+    final controller = TextEditingController(text: '唯一一段\n');
+    addTearDown(controller.dispose);
+    var changes = 0;
+    controller.addListener(() => changes++);
+
+    await tester.pumpWidget(_wrap(controller: controller));
+    await tester.pumpAndSettle();
+
+    final last = tester.getRect(find.text('唯一一段'));
+    await tester.tapAt(Offset(last.left + 20, last.bottom + 200));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    expect(controller.text, '唯一一段\n');
+    expect(changes, 0);
+  });
+
+  testWidgets('点段落之间的空白不会在文末新起一段', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 700);
+    addTearDown(tester.view.reset);
+    final controller = TextEditingController(text: '第一段\n\n第二段\n');
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(_wrap(controller: controller));
+    await tester.pumpAndSettle();
+
+    final first = tester.getRect(find.text('第一段'));
+    // 正文左内边距（20）里的空白，纵向与第一段齐平：既不在最后一段下方，
+    // 也不属于任何一段，属于「点空白但不该在文末新起段」的情况。
+    await tester.tapAt(Offset(4, first.center.dy));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(TextField), findsNothing);
+    expect(controller.text, '第一段\n\n第二段\n');
+  });
+
   testWidgets('渲染态点按代码块主体就地展开该段源码（不是复制）', (tester) async {
     final controller = TextEditingController(
       text: '正文段落\n\n```python\nprint(1)\n```\n',
@@ -517,6 +634,16 @@ void main() {
     // 展开源码不改变正文，也不产生重复的代码内容。
     expect(controller.text, '正文段落\n\n```python\nprint(1)\n```\n');
   });
+}
+
+/// 模拟一次输入法提交：直接给出新的文本与光标位置。
+void _ime(WidgetTester tester, String text, int cursor) {
+  tester.testTextInput.updateEditingValue(
+    TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: cursor),
+    ),
+  );
 }
 
 /// 模拟鼠标「按住左键从 [from] 拖到 [to]」。
