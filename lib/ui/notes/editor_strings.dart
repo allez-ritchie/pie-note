@@ -75,15 +75,26 @@ class EditorStrings {
   /// 公式解析失败时的提示：保留源码并说明原因，绝不静默丢内容。
   static String mathRenderFailed(String reason) => '公式渲染失败，已显示源码：$reason';
 
-  // TikZ / WaveDrom（后台无头 WebView 编译）
+  // TikZ / WaveDrom（后台无头 WebView / Linux worker 编译）
   static const String diagramRendering = '正在渲染…';
   static const String diagramFirstTikz = '首次渲染 TikZ 需要加载 TeX 引擎，可能需要十几秒…';
   static const String diagramOpenViewer = '查看大图';
   static const String diagramEditSource = '编辑源码';
   static const String diagramCloseViewer = '关闭';
   static const String diagramRetry = '重试';
+
+  /// 本平台根本没有图表宿主（iOS / macOS / Web）。
   static const String diagramUnsupportedPlatform =
-      '当前平台暂不支持该图表渲染（需要 Android 或 Windows 的 WebView），已显示源码。';
+      '当前平台暂不支持该图表渲染（需要 Android / Windows / Linux 桌面端），已显示源码。';
+
+  /// Linux：安装包里没有带 worker（构建机缺 WebKitGTK 开发包）。
+  static const String diagramMissingWorker =
+      '安装包里缺少图表编译组件，已显示源码。请使用官方 Linux 安装包，'
+      '或用 libwebkit2gtk-4.1-dev 重新构建。';
+
+  /// Linux：没有图形会话（纯 SSH 终端 / 无头服务器）。
+  static const String diagramMissingDisplay =
+      '当前没有图形会话（DISPLAY / WAYLAND_DISPLAY 为空），图表无法渲染，已显示源码。';
 
   /// 图表编译失败：保留源码并说明原因。
   static String diagramRenderFailed(String reason) => '图表渲染失败，已显示源码：$reason';

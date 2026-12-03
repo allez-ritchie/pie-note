@@ -7,8 +7,10 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import 'diagram.dart';
+import 'diagram_backend.dart';
+import 'diagram_platform.dart';
 
-/// 全应用唯一的「图表编译器」：一个不可见的 [HeadlessInAppWebView]。
+/// Android / Windows 的图表编译后端：一个不可见的 [HeadlessInAppWebView]。
 ///
 /// 静态资源（TikZJax / WaveDrom / 字体）通过 [InAppLocalhostServer] 从
 /// Flutter asset 直接托管，不写临时文件、不联网、不依赖 WebView 的
@@ -20,12 +22,9 @@ import 'diagram.dart';
 /// - 所有编译请求串行执行（TikZJax 内部也是串行队列；串行还能避免 WaveDrom
 ///   多个 SVG 的 DOM id 互相污染）。
 ///
-/// 平台：flutter_inappwebview 官方实现覆盖 Android / Windows；Linux 没有
-/// WebView 实现，调用方应先判断 [isDiagramEngineSupported]，不要落到这里。
-class DiagramWebEngine {
-  DiagramWebEngine();
-
-  static final DiagramWebEngine instance = DiagramWebEngine();
+/// Linux 没有 WebView 实现，走 `diagram_worker_backend.dart`。
+class WebViewDiagramBackend implements DiagramBackend {
+  WebViewDiagramBackend();
 
   static const String _resultHandler = 'pieNoteResult';
   static const String _assetRoot = 'assets/diagrams/';
@@ -48,14 +47,22 @@ class DiagramWebEngine {
       <int, Completer<_DiagramResult>>{};
   int _nextRequestId = 0;
 
+  @override
+  bool get isReady => probeDiagramEngine() == null;
+
+  @override
+  DiagramEngineUnavailable? get unavailableReason => probeDiagramEngine();
+
   /// 编译一条图表源码，返回 SVG 字符串（未做主题/字体后处理）。
+  @override
   Future<String> render(
     DiagramKind kind,
     String source, {
     required bool dark,
   }) {
-    if (!isDiagramEngineSupported) {
-      throw DiagramRenderException('当前平台不支持后台 WebView 编译');
+    final reason = probeDiagramEngine();
+    if (reason != null) {
+      throw DiagramRenderException('当前平台没有可用的图表引擎（$reason）');
     }
     return _enqueue(() async {
       await _ensureReady();
@@ -274,7 +281,8 @@ class DiagramWebEngine {
     }
   }
 
- /// 释放常驻 WebView 与本地服务器（测试 / 退出时使用）。
+  /// 释放常驻 WebView 与本地服务器（测试 / 退出时使用）。
+  @override
   Future<void> dispose() async {
     for (final completer in _pending.values) {
       if (!completer.isCompleted) {
@@ -290,7 +298,7 @@ class DiagramWebEngine {
 
 /// 一次编译的结果：成功时带 SVG，失败时带原因。
 ///
-/// 之所以不直接 `completeError`，见 [DiagramWebEngine._pending] 的注释：
+/// 之所以不直接 `completeError`，见 [WebViewDiagramBackend._pending] 的注释：
 /// 平台通道回调所在 zone 会把 completeError 额外上报成未捕获异常。
 @immutable
 class _DiagramResult {

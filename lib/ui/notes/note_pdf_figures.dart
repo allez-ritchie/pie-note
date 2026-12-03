@@ -30,6 +30,7 @@ import 'package:mermaid_flutter/mermaid_flutter.dart' show renderSceneToPng;
 
 import '../theme/app_theme.dart';
 import 'diagram.dart';
+import 'diagram_platform.dart';
 import 'diagram_renderer.dart';
 import 'diagram_svg.dart';
 import 'markdown_code_block.dart';
@@ -277,11 +278,14 @@ Future<PdfFigure> _renderDiagram(PdfFigureKind kind, String source) async {
   final diagramKind = kind == PdfFigureKind.tikz
       ? DiagramKind.tikz
       : DiagramKind.wavedrom;
-  if (!isDiagramEngineSupported) {
+  final unavailable = probeDiagramEngine();
+  if (unavailable != null) {
     return PdfFigure(
       kind: kind,
       source: source,
-      error: _diagramUnsupportedMessage,
+      error: unavailable == DiagramEngineUnavailable.missingDisplay
+          ? _diagramMissingDisplayMessage
+          : _diagramUnsupportedMessage,
     );
   }
   final String svg;
@@ -318,7 +322,10 @@ Future<PdfFigure> _renderDiagram(PdfFigureKind kind, String source) async {
   );
 }
 
-const String _diagramUnsupportedMessage = '当前平台不支持渲染该图表（需要 Android 或 Windows）';
+const String _diagramUnsupportedMessage =
+    '当前平台不支持渲染该图表（需要 Android / Windows / Linux 桌面端）';
+const String _diagramMissingDisplayMessage =
+    '当前没有图形会话（DISPLAY / WAYLAND_DISPLAY 为空），无法渲染该图表';
 const String _diagramUnavailableMessage = '图表渲染引擎不可用';
 
 // ---------------------------------------------------------------------------

@@ -6,6 +6,7 @@ import 'package:full_svg_flutter/full_svg_flutter.dart' as fsvg;
 
 import '../common/strings.dart';
 import 'diagram.dart';
+import 'diagram_platform.dart';
 import 'diagram_renderer.dart';
 import 'diagram_svg.dart';
 import 'editor_strings.dart';
@@ -77,10 +78,12 @@ class _MarkdownDiagramBlockState extends State<MarkdownDiagramBlock> {
     final token = ++_requestToken;
     _loading = true;
     _error = null;
-    // 平台不支持时不必启动 WebView，直接给出源码与提示。
-    if (!isDiagramEngineSupported) {
+    // 平台没有可用引擎时不必启动 WebView / worker，直接给出源码与提示；
+    // 具体是「这里不支持」还是「缺组件 / 缺图形会话」由提示文案区分。
+    final unavailable = probeDiagramEngine();
+    if (unavailable != null) {
       _loading = false;
-      _error = const _UnsupportedPlatform();
+      _error = _UnsupportedPlatform(unavailable);
       return;
     }
     final theme = Theme.of(context);
@@ -235,7 +238,7 @@ class _MarkdownDiagramBlockState extends State<MarkdownDiagramBlock> {
       final reason = error is DiagramRenderException
           ? error.message
           : (error is _UnsupportedPlatform
-                ? EditorStrings.diagramUnsupportedPlatform
+                ? _unsupportedReason(error.reason)
                 : _reason(error));
       return _DiagramFallback(
         code: widget.code,
@@ -253,6 +256,17 @@ class _MarkdownDiagramBlockState extends State<MarkdownDiagramBlock> {
     );
   }
 
+  static String _unsupportedReason(DiagramEngineUnavailable reason) {
+    switch (reason) {
+      case DiagramEngineUnavailable.missingWorker:
+        return EditorStrings.diagramMissingWorker;
+      case DiagramEngineUnavailable.missingDisplay:
+        return EditorStrings.diagramMissingDisplay;
+      case DiagramEngineUnavailable.unsupportedPlatform:
+        return EditorStrings.diagramUnsupportedPlatform;
+    }
+  }
+
   static String _reason(Object? error) {
     if (error == null) return '未知错误';
     final text = error.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -261,9 +275,12 @@ class _MarkdownDiagramBlockState extends State<MarkdownDiagramBlock> {
   }
 }
 
-/// 平台不支持：用私有类型与真实错误区分，决定是否给「重试」按钮。
+/// 平台不可用：用私有类型与真实错误区分，决定是否给「重试」按钮。
+/// 带上具体原因，好让提示告诉用户「缺什么」而不是笼统的「不支持」。
 class _UnsupportedPlatform {
-  const _UnsupportedPlatform();
+  const _UnsupportedPlatform(this.reason);
+
+  final DiagramEngineUnavailable reason;
 }
 
 /// 正文里的图表：按正文宽度等比缩放，超宽时内部横向滚动。

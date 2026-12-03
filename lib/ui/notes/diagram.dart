@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart';
+import 'diagram_platform.dart';
 
 /// 由后台无头 WebView 编译的图表类型。
 enum DiagramKind {
@@ -33,16 +33,15 @@ bool isWaveDromLanguage(String language) {
       normalized == 'wavedrom-json';
 }
 
-/// 当前平台是否有可用的无头 WebView。
+/// 当前平台是否能渲染 TikZ / WaveDrom。
 ///
-/// flutter_inappwebview 官方实现覆盖 Android / Windows（以及 iOS / macOS），
-/// **没有 Linux**。Linux 桌面端仍会编译、但 TikZ / WaveDrom 退化为「源码 +
-/// 平台不支持提示」，公式与 Mermaid 不受影响。
-bool get isDiagramEngineSupported {
-  if (kIsWeb) return false;
-  return defaultTargetPlatform == TargetPlatform.android ||
-      defaultTargetPlatform == TargetPlatform.windows;
-}
+/// 两种宿主：Android / Windows 用 flutter_inappwebview 的常驻无头 WebView；
+/// Linux 用随包分发的 `pie_note_diagram_worker` 子进程（GTK + WebKitGTK，
+/// 见 `diagram_platform.dart`）。iOS / macOS / Web 没有宿主。
+///
+/// 具体的不可用原因（缺 worker / 没有图形会话）用 [DiagramEngineUnavailable]
+/// 表达，UI 据此给出可操作的提示，而不是笼统的「不支持」。
+bool get isDiagramEngineSupported => probeDiagramEngine() == null;
 
 /// 引擎已经替用户写好的「文档外壳」，出现在源码里必须去掉。
 ///

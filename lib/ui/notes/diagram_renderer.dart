@@ -1,24 +1,26 @@
 import 'package:flutter/material.dart';
 
 import 'diagram.dart';
+import 'diagram_backend.dart';
 import 'diagram_cache.dart';
+import 'diagram_engine.dart';
 import 'diagram_svg.dart';
-import 'diagram_web_engine.dart';
 
-/// 图表渲染门面：缓存 → 后台 WebView 编译 → 字体 / 主题后处理 → 回写缓存。
+/// 图表渲染门面：缓存 → 后端编译（WebView / worker）→ 字体 / 主题后处理 →
+/// 回写缓存。
 ///
 /// 同一份源码 + 主题的并发请求会共享同一个 Future，避免一屏里重复的公式
 /// 同时去排队编译。
 class DiagramRenderer {
   DiagramRenderer({
-    DiagramWebEngine? engine,
+    DiagramBackend? backend,
     DiagramSvgCache? cache,
-  }) : _engine = engine ?? DiagramWebEngine.instance,
+  }) : _engine = backend ?? createDiagramBackend(),
        _cache = cache ?? DiagramSvgCache.instance;
 
   static final DiagramRenderer instance = DiagramRenderer();
 
-  final DiagramWebEngine _engine;
+  final DiagramBackend _engine;
   final DiagramSvgCache _cache;
   final Map<String, Future<String>> _inflight = <String, Future<String>>{};
 
@@ -69,8 +71,10 @@ class DiagramRenderer {
     final cached = await _cache.read(key);
     if (cached != null) return cached;
 
-    if (!isDiagramEngineSupported) {
-      throw DiagramRenderException('unsupported-platform');
+    if (!_engine.isReady) {
+      throw DiagramRenderException(
+        'unsupported-platform:${_engine.unavailableReason?.name ?? ''}',
+      );
     }
 
     final raw = await _engine.render(
