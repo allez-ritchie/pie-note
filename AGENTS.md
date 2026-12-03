@@ -38,7 +38,9 @@ LaTeX 公式（`$...$` / `$$...$$` / ` ```math `）用 `flutter_math_fork` 排�
 （TikZJax / WaveDrom 运行时全部离线放在 `assets/diagrams/`）编译成 SVG，再用
 `full_svg_flutter` 渲染（支持 `<text>` 与 `@font-face`，官方 `flutter_svg` 不支持），
 产物按 `SHA-256(源码 + 主题)` 落缓存（`crypto` / `path_provider` / `path`），
-选择本地文件上传来源用 `file_selector`。
+选择本地文件与「导出 PDF」的保存位置用 `file_selector`，PDF 生成用 `pdf`
+（手写组件树，纯 Dart、不联网），移动端走 `share_plus` 分享面板，
+中西文字体随 App 打包在 `assets/fonts/`（GB2312 子集）。
 
 > 本 App 的定位是**客户端**：不做离线笔记同步/冲突合并，不做本地数据库镜像。
 > 打开笔记时从后端拉取最新内容，保存时直接 `PUT` 回后端。
@@ -207,6 +209,7 @@ multipart/form-data**（`/api/sources/json` 是只支持文本的 legacy 端点�
 | `lib/ui/notes/diagram_renderer.dart` | 图表渲染门面：缓存 → 引擎编译 → TikZ 注入 `@font-face` + 按主题反色 → 回写缓存；同键并发请求共享同一个 Future。 |
 | `lib/ui/notes/markdown_diagram_block.dart` | TikZ / WaveDrom 代码块的 widget：渲染中 / 平台不支持 / 失败三种退化状态、`full_svg_flutter` 绘制、按正文宽度缩放再横向滚动、「查看大图」`InteractiveViewer` 弹窗。 |
 | `lib/ui/notes/markdown_outline.dart` | 大纲纯函数：ATX 标题解析（跳过围栏代码块）、当前标题定位、按标题分节、父子关系与折叠可见性（`headingHasChildren` / `headingAncestorIndexes` / `visibleOutlineHeadings` / `collapsibleHeadingIndexes`），以及正文目录锚点解析（`decodeAnchorFragment` / `findHeadingByAnchor`）。 |
+| `lib/ui/notes/note_pdf_export.dart` / `pdf_export_dialog.dart` / `pdf_export_strings.dart` | 导出 PDF：`PdfExportOptions`、`NotePdfFonts`、`pdfLineSplitter`（CJK 断行 + 避头尾）、`buildNotePdf`（AST → `pdf` 组件树）、`saveNotePdf`（桌面另存 / 移动端分享）、设置表单与文案。 |
 | `lib/ui/notes/notes_outline_panel.dart` | 大纲面板：宽窗口右侧侧栏 / 窄窗口底部面板，点标题回调跳转；自带折叠状态（单个标题 + 全部折叠/展开）。 |
 | `lib/ui/notes/markdown_toolbar.dart` / `markdown_actions.dart` | Markdown 快捷工具条及其纯文本编辑操作（源码/段落共用）。 |
 | `lib/ui/search/search_screen.dart` | 全文/向量搜索页。 |
@@ -222,6 +225,7 @@ multipart/form-data**（`/api/sources/json` 是只支持文本的 legacy 端点�
 | `scripts/generate_app_icons.py` | 由 `assets/branding/app_icon.svg` 重新生成 Android mipmap / adaptive icon、Windows `.ico` 与图标 PNG。 |
 | `test/` | JVM/Dart 单元测试（模型解析、URL 归一化、鉴权头、错误映射、响应式断点）。 |
 | `assets/branding/` | 应用图标：`app_icon.svg` 是唯一设计源，`app_icon.png` 供桌面窗口图标与配置页 Logo 使用。 |
+| `assets/fonts/` | 导出 PDF 的内置字体子集：`NotoSansSC-{Regular,Bold}`（各约 2.3 MB）、`NotoSansMono-{Regular,Bold}`、`NotoSans-Italic`。 |
 
 **共享文件**（见 5.1）之外的模块文案集中在 `lib/ui/common/` 与各页自身；界面文案统一走
 `lib/ui/common/strings.dart`，禁止在各页面里散落硬编码文案。
@@ -405,30 +409,20 @@ pwsh -File scripts/build_windows.ps1 -Bundle       # 额外归档 dist/pie-note-
    围栏代码块右上有语言角标（`python` / `text` 等），点角标或点整块复制源码，
    角标就地变「已复制」；实时预览里点代码块主体应展开该段源码（不是复制）；
    同一篇里两段代码块宽度一致（短块不会缩成半截）。
-   Mermaid 验证点（详见 8 节的图表边界说明）：含 ` ```mermaid ` 代码块的笔记
-   （例如 `sequenceDiagram` + `participant A as 别名` + `Note over` + `<br/>`）应渲染成
-   图表而不是源码；图表块右上角标是 `mermaid`，旁边有「查看大图」与「复制代码」；
-   点「复制代码」得到原始 Mermaid 源码、角标就地变「已复制」；
-   点图表主体在实时预览里展开该段源码、在阅读视图里不改变选中态；
-   宽窗口下图表按正文宽度等比缩放不撑破正文，窄到手机宽度时缩放下限 0.55 后
-   改为图表内部横向滚动（文字始终可读）；浅色 / 深色主题下配色都跟 App 一致；
-   故意写错一行（如把 `A->>B` 写成 `garbage line here`）时不能静默消失：
-   出现「图表渲染失败，已显示源码：…」并保留源码，同时隐藏「查看大图」。
-   点「查看大图」应弹出可捏合/滚轮缩放、拖动平移的弹窗，右上角可全屏，
-   「编辑源码」在实时预览里关掉弹窗并就地展开这一段。
+   Mermaid 验证点（边界说明见 8 节）：` ```mermaid ` 代码块应渲染成图表而不是源码，角标是
+   `mermaid`，旁边有「查看大图」与「复制代码」（点复制得到原始源码、角标变「已复制」）；
+   点图表主体在实时预览里展开源码、阅读视图不改选中态；宽窗口按正文宽度等比缩放，
+   窄到手机宽度时缩放下限 0.55 后改为图内横向滚动；浅/深色主题配色跟 App 一致；
+   写错一行（`garbage line here`）时出现「图表渲染失败，已显示源码：…」并隐藏「查看大图」；
+   「查看大图」弹窗可捏合/滚轮缩放、拖动平移、右上角全屏，「编辑源码」就地展开这一段。
    正文末尾（三视图都一样）应留出约**半个视口**的空白：把笔记拖到最底部时，
    最后一行要能继续上滚到屏幕中间，而不是永远贴着页面下缘（参考 Obsidian）；
    短笔记不应因此凭空出现一大段可滚动留白（内容不足一屏时仍贴顶显示）。
-   表格验证点（详见 8 节的表格边界说明）：鼠标点某个单元格，**只有该单元格**
-   变成输入框，其余单元格与前后段落仍是渲染态（整表不会变成源码）；
-   鼠标移到最后一列右侧，右边多出一列带 `+` 的窄条、气泡提示「在右侧新增列」，
-   点击后表格多一列；鼠标移到最后一行的下缘，下方多出一行带 `+` 的窄条、
-   气泡提示「在下方新增行」，点击后表格多一行；鼠标移到某列顶部边缘，该列表头
-   出现六点手柄，点击即选中整列；选中后右键弹出菜单，剪切 / 复制 / 粘贴 /
-   文本格式 / 对齐 / 清空 / 删除都要生效；单元格里横向拖动是选文字，拖动跨出
-   单元格则改为**矩形框选**（可跨 N 行 × M 列，不是整行），右键同样有菜单；
-   编辑中 `Esc` 取消、`Enter` 下移一格、`Tab` 右移一格；触屏长按单元格等同右键；
-   阅读视图的表格只读（没有新增行列窄条），长按拖动仍归整页选区所有。
+   表格验证点（边界说明见 8 节）：点某个单元格时**只有该单元格**变成输入框，其余仍是渲染态；
+   末列右侧 / 末行下缘悬停出现带 `+` 的窄条可新增行列；列顶边缘出现六点手柄可选中整列，
+   右键菜单的剪切 / 复制 / 粘贴 / 文本格式 / 对齐 / 清空 / 删除都要生效；单元格内横向拖动是
+   选文字、拖出单元格改为**矩形框选**（可跨 N 行 × M 列）；`Esc` 取消、`Enter` 下移、`Tab` 右移，
+   触屏长按等同右键；阅读视图表格只读，长按拖动仍归整页选区。
 6. 横竖屏验证点：模拟器旋转（或改窗口尺寸）后不应出现溢出条纹；
    竖屏是页面铺满 + 底部悬浮胶囊工具栏 + 单栏，点进笔记本打开新的笔记列表标签页；
    横屏（宽 >= 720）改为侧边导航 + 顶部标签条，宽 >= 840 且高 >= 480 时笔记本与笔记并排；
@@ -470,22 +464,17 @@ pwsh -File scripts/build_windows.ps1 -Bundle       # 额外归档 dist/pie-note-
    宽窗口下双栏/侧边栏生效，把窗口拖窄到 420 附近自动退回悬浮工具栏 + 单栏；
    编辑器 `Ctrl+S` 保存成功并提示（Windows 上悬浮工具栏/双栏断点与 Linux 完全一致，
    因为两边都只读 Flutter 的可用宽高）。
-13. 公式验证点：写 `质能方程 $E=mc^2$` 后两侧文字与公式在同一行、不硬折行；
-    `$$ ... $$`（单行或独占多行）渲染成居中公式块，右上角角标是 `latex`、旁边有复制按钮；
-    ` ```math ` / ` ```latex ` 代码块同样渲染成公式块；`$5` / `$1,000` 这类金额保持普通文本；
-    公式里写 Markdown（`$a*b*c$`）不会被二次解析；把公式写成非法（如 `$$\frac{a}{$$`）时
-    出现「公式渲染失败，已显示源码：…」并保留原文，不崩溃；
-    实时预览里点公式主体展开该段源码，阅读视图里不改变选中态。
+13. 公式验证点：写 `质能方程 $E=mc^2$` 后两侧文字与公式同一行、不硬折行；`$$ ... $$` 渲染成
+    居中公式块（角标 `latex` + 复制按钮），` ```math ` / ` ```latex ` 同样；`$5` / `$1,000`
+    保持普通文本；公式里写 Markdown（`$a*b*c$`）不二次解析；写成非法（`$$\frac{a}{$$`）时
+    出现「公式渲染失败，已显示源码：…」并保留原文；实时预览点公式展开源码，阅读视图不改选中态。
 14. TikZ / WaveDrom 验证点（**必须用 Android 模拟器或 Windows**，Linux 桌面端没有 WebView）：
-    含 ` ```tikz ` 的笔记首次渲染会显示「正在渲染 TikZ…（可能需要十几秒）」，之后出现图表；
-    图表块右上角有「查看大图」与「复制代码」，点「查看大图」弹出可缩放/平移的弹窗；
-    文字是真正的字形（Computer Modern），不是空白方块或占位符；
-    同一段源码切到深色主题后会重新编译成深色版本（不是沿用浅色缓存）；
-    把源码改坏后立刻显示「图表渲染失败，已显示源码：…」而不是停在上一张旧图上；
-    含 ` ```wavedrom ` 的笔记渲染出波形与信号名（JSON5 允许无引号键名与尾逗号）；
-    Linux 桌面端打开同样笔记时显示源码 + 「当前平台暂不支持该图表渲染」提示，且不崩溃；
-    图表编译走 `integration_test/diagram_engine_test.dart`：
-    `flutter test integration_test/diagram_engine_test.dart -d emulator-5554`。
+    首次渲染显示「正在渲染 TikZ…（可能需要十几秒）」后出现图表，文字是真正的 Computer Modern
+    字形；右上角「查看大图」弹出可缩放/平移弹窗；源码改坏后立刻显示「图表渲染失败，
+    已显示源码：…」而不是停在旧图；深色主题重新编译（不是沿用浅色缓存）；
+    ` ```wavedrom ` 渲染出波形与信号名（JSON5 允许无引号键名与尾逗号）；
+    Linux 桌面端显示源码 + 「当前平台暂不支持该图表渲染」，不崩溃；
+    编译走 `flutter test integration_test/diagram_engine_test.dart -d emulator-5554`。
 
 ---
 
@@ -669,8 +658,6 @@ build(android): 放行局域网明文 HTTP 后端地址
     共享**的，不要改成把 `RenderScene` 塞进 widget 状态（会随 rebuild 反复解析）。
   - 渲染走 `keepLastGoodSceneOnError: false`：源码改坏时必须立刻看到错误与源码，
     而不是停在上一张「看起来没问题」的旧图上。
-  - 已知限制：图表**不参与**正文选区（阅读视图里长按拖选不会选到图内文字，与
-    代码块一致）；正文里无法点击图内节点做跳转（`onNodeTap` 未接线）。
 - **不做离线编辑**：断网时列表与笔记读取失败会提示错误，不提供本地缓存兜底。
 - **LaTeX 公式**：用 `flutter_math_fork`（KaTeX 排版规则的纯 Dart 移植 + CustomPainter
   绘制），**不依赖 WebView、不联网**，Android / Linux / Windows 行为一致。
@@ -765,6 +752,15 @@ build(android): 放行局域网明文 HTTP 后端地址
     它只包一层 `RepaintBoundary`（缩放/平移只改合成层变换矩阵，不重放 painter）。
   - 已知限制：图表不参与正文选区；图内节点不可点击跳转；
     WaveDrom 的 JSON5 解析失败信息来自 json5.js，原文透出。
+- **导出 PDF**：编辑器⋯菜单「导出为 PDF」弹设置表单（含标题 / 页面尺寸 / 横向 / 页边距 / 缩放），
+  把 Markdown AST 手写成 `pdf` 组件树（`note_pdf_export.dart`），纯 Dart、不联网，
+  导出**编辑器当前正文**（含未保存改动）。字体是 `assets/fonts/` 的 5 个 GB2312 子集
+  （Noto Sans SC 400/700 + Mono 400/700 + Italic），缺字形时 `pdf` 包只画方框、不报错；
+  扩子集用 fontTools，**不要**改用系统字体。中文断行必须传 `pdfLineSplitter` 且样式
+  `wordSpacing: 0`；横向打印**交换页面宽高**，不要用 `pw.PageOrientation.landscape`
+  （会把内容旋转 90°）。代码块导出为纯文本；mermaid / tikz / wavedrom / 公式块按源码导出；
+  图片占位 `［图片：alt］`；表头跨页 `pw.TableRow(repeat: true)`；复选框 `pw.CustomPaint` 自绘。
+  落盘：桌面 `getSaveLocation`，移动端临时文件 + `share_plus`；分页靠 `pw.MultiPage(maxPages: 400)`。
 - **不做冲突合并**：同一笔记被多处同时修改时，后保存的覆盖先保存的。
 - **AI 能力全部由后端承担**：本 App 只调用 Open Notebook 的
   `/api/chat/*`（笔记本对话）与 `/api/sources/*`（来源处理 / 洞见 / 向量化），
