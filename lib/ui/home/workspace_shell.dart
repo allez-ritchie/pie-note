@@ -445,8 +445,21 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
                 return false;
               },
               // 给底部胶囊让出空间：正文、编辑器工具条都不会被盖住。
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: _floatingBarInset),
+              //
+              // 胶囊是**悬浮**在内容之上的，所以只在它可见时才让出这 84 —— 上划
+              // 隐藏后必须让内容铺到屏幕最底部（否则会在工具栏原来的位置留下一条
+              // 真空带，笔记被提前截断、滚不到底）。动画时长与胶囊自己的
+              // AnimatedSlide（220ms）对齐，收起时内容跟着长高、露出时不跳动。
+              child: ListenableBuilder(
+                listenable: _barController,
+                builder: (context, child) => AnimatedPadding(
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  padding: EdgeInsets.only(
+                    bottom: _barController.visible ? _floatingBarInset : 0,
+                  ),
+                  child: child,
+                ),
                 child: body,
               ),
             ),

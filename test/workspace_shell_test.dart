@@ -195,6 +195,40 @@ Finder _chipTitle(String title) => find.descendant(
   matching: find.text(title),
 );
 
+/// 包住工作区正文的那个 [AnimatedPadding]（胶囊可见性驱动的底部留白）。
+AnimatedPadding _bodyInset(WidgetTester tester) => tester.widget<AnimatedPadding>(
+  find
+      .ancestor(
+        of: find.byType(IndexedStack),
+        matching: find.byType(AnimatedPadding),
+      )
+      .first,
+);
+
+double _bottomInset(WidgetTester tester) =>
+    _bodyInset(tester).padding.resolve(TextDirection.ltr).bottom;
+
+/// 向工作区外壳发一条 depth 为 0 的滚动通知，驱动胶囊显隐。
+///
+/// 从正文（[IndexedStack]）里派发，通知才会沿着祖先链冒泡到外壳上那个
+/// `NotificationListener` —— 胶囊本身是它的**兄弟**节点，从胶囊派发传不过去。
+void _scroll(WidgetTester tester, double delta) {
+  final context = tester.element(find.byType(IndexedStack).first);
+  ScrollUpdateNotification(
+    metrics: FixedScrollMetrics(
+      minScrollExtent: 0,
+      maxScrollExtent: 400,
+      pixels: 0,
+      viewportDimension: 400,
+      axisDirection: AxisDirection.down,
+      devicePixelRatio: 1,
+    ),
+    context: context,
+    depth: 0,
+    scrollDelta: delta,
+  ).dispatch(context);
+}
+
 void main() {
   testWidgets('桌面端：点笔记打开标签页，标签条显示标题并可切回', (tester) async {
     final container = await _pumpShell(tester, const Size(1280, 820));
@@ -440,5 +474,26 @@ void main() {
       ),
       findsNothing,
     );
+  });
+
+  testWidgets('手机端：胶囊可见时正文让出 84，上划隐藏后铺到屏幕最底部', (tester) async {
+    await _pumpShell(tester, const Size(430, 880));
+
+    // 胶囊默认可见：正文底部给悬浮工具栏让出空间。
+    expect(find.byType(MobileFloatingBar), findsOneWidget);
+    expect(_bottomInset(tester), 84);
+
+    // 上划（内容向下滚动）→ 胶囊隐藏，底部留白同步收回 0。
+    // 假后端的列表很短、撑不出滚动量，这里直接发一条滚动通知给外壳的
+    // NotificationListener —— 没有工具栏的页面（如空工作区引导）不该有这
+    // 84 的留白，而真实滚动路径见 mobile_floating_bar_test 的控制器用例。
+    _scroll(tester, 120);
+    await tester.pumpAndSettle();
+    expect(_bottomInset(tester), 0);
+
+    // 下划 → 胶囊重新出现，留白恢复（工具栏是浮在内容之上的）。
+    _scroll(tester, -80);
+    await tester.pumpAndSettle();
+    expect(_bottomInset(tester), 84);
   });
 }
