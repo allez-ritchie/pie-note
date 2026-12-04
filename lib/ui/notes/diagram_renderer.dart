@@ -33,6 +33,20 @@ class DiagramRenderer {
     );
   }
 
+  /// 同步查内存缓存：命中就返回 SVG，未命中返回 null。
+  ///
+  /// 图表块用它决定「要不要显示转圈」：同一会话里重开同一篇笔记时，内存里
+  /// 已经有产物，就没必要再闪一下「正在渲染…」。
+  String? peekCached(DiagramKind kind, String source, ThemeData theme) {
+    return _cache.peek(cacheKey(kind, source, theme));
+  }
+
+  /// 预热编译引擎（拉起无头 WebView / worker、预载 TeX 引擎），不编译图表。
+  ///
+  /// App 启动后空闲时调一次即可：首次打开带图表的笔记能省掉约 3 秒的引擎
+  /// 冷启动（实测 Android 模拟器）。失败静默，真正的渲染错误仍由 [render] 报。
+  Future<void> warmUp() => _engine.warmUp();
+
   Future<String> render(
     DiagramKind kind,
     String source,

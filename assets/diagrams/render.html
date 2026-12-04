@@ -196,6 +196,19 @@
     },
     ready: function () {
       return !!(window.WaveDrom && window.JSON5);
+    },
+    // 预热：只负责把 6.8MB 的 tikzjax.js 提前拉进页面（它是渲染时最大的一笔
+    // 一次性开销），**不**编译任何东西。返回 Promise，供 Dart 侧 await。
+    // 没有它，第一张 TikZ 的「引擎初始化」里就混着这个网络/解码成本。
+    warm: function () {
+      try {
+        return ensureTikz().then(function () { return true; }, function (error) {
+          console.error('warm failed', error);
+          return false;
+        });
+      } catch (error) {
+        return Promise.resolve(false);
+      }
     }
   };
 })();

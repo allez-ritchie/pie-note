@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +10,7 @@ import '../common/strings.dart';
 import '../chat/chat_screen.dart';
 import '../notebooks/notebooks_screen.dart';
 import '../notebooks/notes_screen.dart';
+import '../notes/diagram_warmup.dart';
 import '../notes/note_editor_screen.dart';
 import '../search/search_screen.dart';
 import '../settings/settings_screen.dart';
@@ -53,6 +56,9 @@ class _WorkspaceShellState extends ConsumerState<WorkspaceShell> {
       ref
           .read(workspaceProvider.notifier)
           .ensureInitialTab(title: S.tabNotebooks);
+      // 顺手把图表编译引擎预热掉：第一次打开带 TikZ / WaveDrom 的笔记时，
+      // 省掉拉起无头 WebView 与加载 TeX 引擎的那几秒（见 diagram_warmup.dart）。
+      unawaited(scheduleDiagramWarmUp());
     });
   }
 

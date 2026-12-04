@@ -54,6 +54,17 @@ class DiagramSvgCache {
     return digest.toString();
   }
 
+  /// 只看内存（不碰磁盘、不同步 IO）：命中返回 SVG 并刷新 LRU 顺序。
+  ///
+  /// 给 UI 判断「这一帧能不能直接出图」用——[read] 是异步的，首帧里来不及，
+  /// 而图表块必须同步决定显示图表还是转圈。
+  String? peek(String key) {
+    final cached = _memory.remove(key);
+    if (cached == null) return null;
+    _memory[key] = cached;
+    return cached;
+  }
+
   /// 先查内存，再查磁盘；命中后重新插入内存 LRU。
   Future<String?> read(String key) async {
     final cached = _memory.remove(key);

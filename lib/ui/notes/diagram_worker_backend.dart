@@ -82,6 +82,21 @@ class WorkerDiagramBackend implements DiagramBackend {
     return completer.future;
   }
 
+  /// 预热：把 worker 子进程提前拉起来（GTK + WebKitGTK 的启动成本）。
+  ///
+  /// Linux 上的渲染页同样懒加载 tikzjax.js，但补协议会让 worker 与主程序版本
+  /// 强绑；这里只做进程启动这一笔确定性收益，失败静默。
+  @override
+  Future<void> warmUp() async {
+    if (_disposed) return;
+    if (probeDiagramEngine() != null) return;
+    try {
+      await _enqueue(() => _ensureStarted());
+    } catch (error) {
+      if (kDebugMode) debugPrint('[diagram] warmUp failed: $error');
+    }
+  }
+
   Future<String> _renderNow(DiagramKind kind, String source, bool dark) async {
     await _ensureStarted();
     final process = _process;

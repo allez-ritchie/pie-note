@@ -37,6 +37,9 @@ class WebViewDiagramBackend implements DiagramBackend {
   Future<void>? _initialization;
   Future<void> _tail = Future.value();
 
+  /// 已经 [dispose]：预热等后台任务要在入口就放弃，避免关掉之后又被拉起来。
+  bool _disposed = false;
+
   /// 每次编译一个 slot；**成功与失败都通过值传递**。
   ///
   /// 不用 `Completer.completeError`：平台通道回调所在的 zone 会把
@@ -130,6 +133,29 @@ class WebViewDiagramBackend implements DiagramBackend {
       }
     });
     return completer.future;
+  }
+
+  /// 预热：拉起 WebView 并让渲染页把 `tikzjax.js` 拉进来，不编译图表。
+  ///
+  /// 预热与真正的编译共用同一条串行队列，所以不会和 [render] 抢页面；
+  /// 预热失败也不影响后续渲染（下次渲染会重新走完整的初始化）。
+  @override
+  Future<void> warmUp() async {
+    if (_disposed) return;
+    try {
+      await _enqueue(() async {
+        await _ensureReady();
+        final controller = _controller;
+        if (controller == null) return;
+        // `warm()` 在页面里是同步返回 Promise 的，失败也在页面内吞掉。
+        await controller.evaluateJavascript(
+          source: 'window.PieNoteDiagrams && window.PieNoteDiagrams.warm ? '
+              'window.PieNoteDiagrams.warm() : null;',
+        );
+      });
+    } catch (error) {
+      if (kDebugMode) debugPrint('[diagram] warmUp failed: $error');
+    }
   }
 
   Future<void> _ensureReady() {
@@ -284,6 +310,7 @@ class WebViewDiagramBackend implements DiagramBackend {
   /// 释放常驻 WebView 与本地服务器（测试 / 退出时使用）。
   @override
   Future<void> dispose() async {
+    _disposed = true;
     for (final completer in _pending.values) {
       if (!completer.isCompleted) {
         completer.complete(_DiagramResult.failure('图表引擎已关闭'));

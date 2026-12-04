@@ -76,7 +76,6 @@ class _MarkdownDiagramBlockState extends State<MarkdownDiagramBlock> {
 
   void _reload() {
     final token = ++_requestToken;
-    _loading = true;
     _error = null;
     // 平台没有可用引擎时不必启动 WebView / worker，直接给出源码与提示；
     // 具体是「这里不支持」还是「缺组件 / 缺图形会话」由提示文案区分。
@@ -87,11 +86,29 @@ class _MarkdownDiagramBlockState extends State<MarkdownDiagramBlock> {
       return;
     }
     final theme = Theme.of(context);
+    // 这份 SVG 若已经在内存缓存里（同一篇笔记关掉又打开、切视图回来、滚动
+    // 出去再滚回来重建组件），就直接用同步 peek 出的结果顶上，**不显示加载
+    // 态**：否则每次重建都要先转一圈、等 `render()` 走完异步链路（实测重开
+    // 一次要多等 0.7~2 秒的磁盘读），用户看到的就是「重开还在加载」。
+    final peeked = DiagramRenderer.instance.peekCached(
+      widget.kind,
+      widget.code,
+      theme,
+    );
+    if (peeked != null) {
+      _svg = peeked;
+      _loading = false;
+    } else {
+      _svg = null;
+      _loading = true;
+    }
     unawaited(
       DiagramRenderer.instance
           .render(widget.kind, widget.code, theme)
           .then((svg) {
             if (!mounted || token != _requestToken) return;
+            // peek 已经显示同一份 SVG 时不必再 setState 重建一次。
+            if (_svg == svg && !_loading) return;
             setState(() {
               _svg = svg;
               _error = null;
