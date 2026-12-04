@@ -211,6 +211,7 @@ multipart/form-data**（`/api/sources/json` 是只支持文本的 legacy 端点�
 | `lib/ui/notes/diagram_svg.dart` | SVG 后处理纯函数：`parseSvgDimensions` / `parseSvgLength`（pt→px）、`svgFontFamilies`、`injectSvgFontFaces`、`recolorTikzSvg`（只换纯黑纯白）、`colorToSvgHex`、`diagramScaleForWidth`（下限 0.55）。 |
 | `lib/ui/notes/diagram_cache.dart` | 图表 SVG 的两级缓存：`SHA-256(版本\|类型\|主题\|源码)` 作键，内存 LRU（24 条 / 6 MB）+ 磁盘（96 个 / 64 MB）。 |
 | `lib/ui/notes/diagram_renderer.dart` | 图表渲染门面：缓存 → 引擎编译 → TikZ 注入 `@font-face` + 按主题反色 → 回写缓存；同键并发请求共享同一个 Future。 |
+| `lib/ui/notes/diagram_warmup.dart` | 图表引擎预热：`scheduleDiagramWarmUp()` 在进入主界面后延迟调一次 `DiagramRenderer.warmUp()`，只预载引擎不编译；幂等、失败静默、测试环境跳过。 |
 | `lib/ui/notes/markdown_diagram_block.dart` | TikZ / WaveDrom 代码块的 widget：渲染中 / 平台不支持 / 失败三种退化状态、`full_svg_flutter` 绘制、按正文宽度缩放再横向滚动、「查看大图」`InteractiveViewer` 弹窗。 |
 | `lib/ui/notes/markdown_outline.dart` | 大纲纯函数：ATX 标题解析（跳过围栏代码块）、当前标题定位、按标题分节、父子关系与折叠可见性（`headingHasChildren` / `headingAncestorIndexes` / `visibleOutlineHeadings` / `collapsibleHeadingIndexes`），以及正文目录锚点解析（`decodeAnchorFragment` / `findHeadingByAnchor`）。 |
 | `lib/ui/notes/note_pdf_export.dart` / `note_pdf_figures.dart` / `pdf_export_dialog.dart` / `pdf_export_strings.dart` | 导出 PDF：选项 / 字体 / CJK 断行 / `buildNotePdf`（AST → `pdf` 组件树）/ 图表块位图化（`PdfFigureAssets`）/ 另存或分享 / 表单与文案。 |
@@ -324,7 +325,11 @@ pwsh -File scripts/build_windows.ps1 -Bundle       # 额外归档 dist/pie-note-
   `CallbackShortcuts`：切换标签后焦点可能留在离屏页面上，Focus 树里的快捷键会失效。
 - **移动端悬浮工具栏显隐只由滚动方向驱动**：`ScrollUpdateNotification.scrollDelta`
   为正隐藏、为负显示，`ScrollEndNotification` 不改变状态 —— 这样在惯性滚动中点按屏幕
-  停下不会让工具栏回显。正文底部要给胶囊留出约 84 的空白（`_floatingBarInset`），
+  停下不会让工具栏回显。胶囊是**悬浮**在正文之上的，所以正文底部的 84
+  （`_floatingBarInset`）**必须跟随可见性**：`_buildMobile` 用
+  `ListenableBuilder(_barController)` + `AnimatedPadding`（220ms，与胶囊的
+  `AnimatedSlide` 对齐），隐藏时降到 0，让内容铺到屏幕最底部；写成常驻
+  `Padding` 会在工具栏消失后留下一条真空带、笔记被提前截断。
   手机端也不要再放右下角 FAB（会与胶囊重叠），新建入口放到标题栏或胶囊的「+」。
 
 - 高度断点是必须的：手机横屏通常只有 400~450 高，只按宽度判定会把列表挤成两条细缝。
@@ -764,6 +769,16 @@ build(android): 放行局域网明文 HTTP 后端地址
     重新接到返回链上，让错误变成「无人监听的异步异常」。
   - 首次编译 TikZ 要加载 TeX 引擎（十几秒，界面显示「首次渲染 TikZ 需要加载 TeX 引擎…」），
     之后引擎常驻；**同一源码 + 主题**二次渲染直接命中缓存（实测 1–2ms）。
+  - **引擎要预热，且打开笔记时不能先闪转圈**：引擎冷启动（拉起无头 WebView +
+    加载 6.8 MB `tikzjax.js`）实测约 3 秒，与源码无关。`lib/ui/notes/diagram_warmup.dart`
+    的 `scheduleDiagramWarmUp()` 在 `WorkspaceShell.initState` 的首帧回调里调一次
+    （延迟 1.2 秒、幂等、失败静默、`FLUTTER_TEST` 下跳过），走
+    `DiagramRenderer.warmUp()` → `DiagramBackend.warmUp()` → 渲染页的
+    `PieNoteDiagrams.warm()`，只预载引擎、**不编译**任何图表。实测首开 11.6s → 8.6s。
+    同时 `MarkdownDiagramBlock._reload()` 先用 `DiagramRenderer.peekCached()`
+    （同步查内存）决定这一帧能否直接出图——重开同一篇笔记 / 切视图回来时
+    必须无加载态，不要再无条件置 `_loading = true`。光栅图**不做磁盘持久化**：
+    字体注册完成后重新光栅化一次只要约 60ms，读几 MB PNG 再解码反而更慢。
   - 缓存键是 `SHA-256(版本|类型|主题|源码)`（`DiagramSvgCache.keyFor`）；
     TikZ 的主题键包含前景 / 背景色，WaveDrom 包含背景色（两者都把颜色烘焙进产物）。
     内存 LRU 24 条 / 6 MB，磁盘 96 个文件 / 64 MB，按修改时间淘汰。
