@@ -133,6 +133,16 @@ flutter build linux --release
   `clang++` 同目录下有 `ld.lld` / `ld`，Ubuntu 的 clang-18 默认不带 lld，不补会直接构建失败。
 - 桌面端若没有运行中的 Secret Service（如精简的窗口管理器/远程会话），保存配置会提示
   「无法写入系统密钥环（libsecret）」并保持未保存状态，**不会**把密码写到明文存储。
+- **自带 fontconfig**：程序会把 `FONTCONFIG_FILE` 指向包内的 `assets/fonts/fonts.conf`。
+  原因是 Ubuntu 的 `language-selector-common` 在 `/etc/fonts/conf.d/56-language-selector-prefer.conf`
+  与 `64-language-selector-cjk-prefer.conf` 里往通用字体族的 prefer 表塞进一百多个 family，
+  Flutter 要为每个「字体族 + 字重」组合枚举一遍候选（实测约 650 ms/组合），
+  首屏几个组合叠加后窗口要 **3.1 秒**才出现；自带配置只精简别名规则、字体目录一个不少，
+  实测启动 **0.45 秒**，中文/等宽/粗体渲染不变。
+  想用回系统原始配置：`PIENOTE_SYSTEM_FONTCONFIG=1 ./pie_note`，
+  或自己指定 `FONTCONFIG_FILE=/etc/fonts/fonts.conf`（两者都会让内置配置不生效）。
+  另外启动画面先画一帧**不含文字**的纯色块，让窗口尽早映射出来，
+  避免用户对着空白桌面等字体初始化。
 
 ### Windows 桌面端
 
@@ -173,8 +183,13 @@ lib/
     ├── common/              # 通用文案/组件/跳转/格式化
     └── theme/               # Material 3 主题
 assets/
-└── diagrams/               # TikZ / WaveDrom 的离线运行时：TikZJax、WaveDrom、JSON5、
-                            #   Computer Modern 字体（@font-face）、render.html 与许可说明
+├── diagrams/               # TikZ / WaveDrom 的离线运行时：TikZJax、WaveDrom、JSON5、
+│                           #   Computer Modern 字体（@font-face）、render.html 与许可说明
+├── fonts/                  # 导出 PDF 的内置字体子集 + Linux 用的精简 fonts.conf
+└── branding/               # 应用图标（SVG 为设计源）
+linux/
+├── runner/                 # GTK 壳（窗口、启动时指向自带 fontconfig）
+└── diagram_worker/         # TikZ / WaveDrom 的 WebKitGTK worker（见已知边界）
 ```
 
 ## 响应式与桌面端

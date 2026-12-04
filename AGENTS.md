@@ -354,6 +354,19 @@ pwsh -File scripts/build_windows.ps1 -Bundle       # 额外归档 dist/pie-note-
   `PKG_CONFIG_PATH` / `LIBRARY_PATH` / `PATH`）。
 - 桌面端没有可用的系统密钥环时，保存配置会失败并提示「无法写入系统密钥环（libsecret）」，
   **不会**退化成明文存储（见 `SecretStorageException`）。
+- **自带 fontconfig**：`linux/runner/main.cc` 在 `main()` 最前面把 `FONTCONFIG_FILE`
+  指向 bundle 里的 `data/flutter_assets/assets/fonts/fonts.conf`（源文件 `assets/fonts/fonts.conf`，
+  随 `assets/fonts/` 打包），除非用户已经设了 `FONTCONFIG_FILE` 或
+  `PIENOTE_SYSTEM_FONTCONFIG=1`。原因：Ubuntu 的 `language-selector-common` 在
+  `/etc/fonts/conf.d/56-language-selector-prefer.conf` 与 `64-language-selector-cjk-prefer.conf`
+  里往 sans-serif / serif / monospace 的 prefer 表塞进一百多个 family，Flutter 主线程要为
+  **每个 (fontFamily, fontWeight) 组合**把所有候选枚举一遍（实测约 150 万次 `FcStrCmpIgnoreCase`，
+  单次约 40ns，合计约 650ms/组合），首屏几个组合叠加后窗口要 3.1 秒才出现。
+  自带配置沿用系统字体目录、只精简 conf.d 的别名规则，实测启动 **3.1s → 0.45s**，中文/等宽/粗体不变。
+  改这个文件要守两条：① 字体目录必须与发行版默认一致（否则用户装的新字体看不见）；
+  ② `<cachedir>` 要与系统共用（`prefix="xdg"` 的 `fontconfig`），私有目录会让首次启动多花约 0.5s 建缓存。
+  排查方式：`FONTCONFIG_FILE=<conf> fc-match sans:lang=zh-cn` 看匹配，
+  用 `/tmp` 外的 `xwininfo` 轮询窗口 `Map State` 量启动时间（`PIE` 的验收基线是 < 700ms）。
 
 ### 4.3 Windows 桌面端构建
 
