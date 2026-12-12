@@ -217,6 +217,8 @@ multipart/form-data**（`/api/sources/json` 是只支持文本的 legacy 端点�
 | `lib/ui/notes/note_pdf_export.dart` / `note_pdf_figures.dart` / `pdf_export_dialog.dart` / `pdf_export_strings.dart` | 导出 PDF：选项 / 字体 / CJK 断行 / `buildNotePdf`（AST → `pdf` 组件树）/ 图表块位图化（`PdfFigureAssets`）/ 另存或分享 / 表单与文案。 |
 | `lib/ui/notes/notes_outline_panel.dart` | 大纲面板：宽窗口右侧侧栏 / 窄窗口底部面板，点标题回调跳转；自带折叠状态（单个标题 + 全部折叠/展开）。 |
 | `lib/ui/notes/markdown_toolbar.dart` / `markdown_actions.dart` | Markdown 快捷工具条及其纯文本编辑操作（源码/段落共用）。 |
+| `lib/ui/notes/note_find_replace.dart` | 正文查找 / 替换纯文本逻辑：围栏代码块区间、匹配列表、批量替换（默认跳过代码块）。 |
+| `lib/ui/notes/note_find_replace_bar.dart` | 查找替换栏：命中计数、上下跳转、区分大小写、替换作用域开关（代码块内也替换）。 |
 | `lib/ui/search/search_screen.dart` | 全文/向量搜索页。 |
 | `lib/ui/sources/` | 来源页：列表（状态胶囊 / 轮询）、添加来源对话框（链接 / 文本 / 文件）、详情（正文 + 洞见）。 |
 | `lib/ui/chat/` | 「与笔记本对话」：会话管理、上下文勾选、模型覆盖、消息流与「保存为笔记」。 |
@@ -499,6 +501,12 @@ pwsh -File scripts/build_windows.ps1 -Bundle       # 额外归档 dist/pie-note-
     图形会话时分别显示「安装包里缺少图表编译组件」/「当前没有图形会话」，不崩溃；
     编译走 `flutter test integration_test/diagram_engine_test.dart -d emulator-5554`
     （Linux 无头环境用 `xvfb-run -a flutter test integration_test/diagram_engine_test.dart -d linux`）。
+15. 查找 / 替换验证点：源码视图点标题栏放大镜（或 `Ctrl/Cmd + F`）打开查找栏，
+    输入关键词后**全部命中在源码里铺底色**，`上一个 / 下一个` 循环跳转并把光标送到命中处；
+    实时预览 / 阅读视图打开查找会自动切到源码；`Esc` / 返回键只收查找栏、不离开笔记。
+    正文与围栏代码块各有一处相同关键词时，替换栏提示「代码块内 N 处，默认不替换」；
+    「全部替换」只改正文并明确提示跳过数，打开「代码块内也替换」后才连代码一起替换；
+    替换后正文标脏、可直接保存。
 
 ---
 
