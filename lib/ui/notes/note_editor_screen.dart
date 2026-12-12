@@ -24,6 +24,8 @@ import 'markdown_outline.dart';
 import 'markdown_tasks.dart';
 import 'markdown_toolbar.dart';
 import 'markdown_view.dart';
+import 'note_find_replace.dart';
+import 'note_find_replace_bar.dart';
 import 'note_pdf_export.dart';
 import 'notes_outline_panel.dart';
 import 'pdf_export_dialog.dart';
@@ -102,8 +104,34 @@ class NoteEditorScreen extends ConsumerStatefulWidget {
 class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen>
     implements WorkspaceTabSession {
   late final TextEditingController _titleController;
-  late final TextEditingController _contentController;
+  late final _FindHighlightController _contentController;
   final FocusNode _contentFocus = FocusNode();
+
+  // ---------------------------------------------------------------------------
+  // 查找与替换
+  // ---------------------------------------------------------------------------
+
+  /// 查找栏是否展开。展开时强制切到源码视图，匹配才能在源码里铺底色。
+  bool _findOpen = false;
+
+  final TextEditingController _findQueryController = TextEditingController();
+  final TextEditingController _findReplaceController = TextEditingController();
+  final FocusNode _findQueryFocus = FocusNode();
+  final FocusNode _findReplaceFocus = FocusNode();
+
+  /// 当前正文的全部匹配（含代码块内）。
+  List<NoteTextMatch> _findMatches = const <NoteTextMatch>[];
+
+  /// 当前定位到的匹配下标；-1 表示还没定位（替换时取光标附近那处）。
+  int _findIndex = -1;
+
+  bool _findCaseSensitive = false;
+
+  /// 替换是否包含围栏代码块；默认 false，由用户在查找栏里显式打开。
+  bool _findIncludeCodeBlocks = false;
+
+  /// [_findMatches] 对应的正文，避免选区变化时也重算匹配。
+  String _findMatchesText = '';
 
   String? _noteId;
 
@@ -140,13 +168,17 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen>
     _noteId = widget.noteId;
     _notebookId = widget.notebookId;
     _titleController = TextEditingController(text: widget.initialTitle ?? '');
-    _contentController = TextEditingController(text: widget.initialContent ?? '');
+    _contentController = _FindHighlightController(
+      text: widget.initialContent ?? '',
+    );
     _baselineTitle = _titleController.text;
     _baselineContent = _contentController.text;
     _titleController.addListener(_recomputeDirty);
     _contentController.addListener(_recomputeDirty);
     _contentController.addListener(_handleCursorMoved);
+    _contentController.addListener(_handleFindSourceChanged);
     _titleController.addListener(_publishTitle);
+    _findQueryController.addListener(_handleFindQueryChanged);
     // 标签页绑定会写 Riverpod 状态，不能在 initState（构建期）同步做，
     // 否则会命中「Tried to modify a provider while the widget tree was building」。
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -194,6 +226,10 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen>
     _titleController.dispose();
     _contentController.dispose();
     _contentFocus.dispose();
+    _findQueryController.dispose();
+    _findReplaceController.dispose();
+    _findQueryFocus.dispose();
+    _findReplaceFocus.dispose();
     super.dispose();
   }
 
@@ -515,6 +551,11 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen>
   /// 都走同一套未保存确认，行为保持一致。
   Future<void> _handleBack() async {
     if (_saving) return;
+    // 查找栏展开时，返回 / 系统返回键先收起查找栏，而不是直接离开笔记。
+    if (_findOpen) {
+      _closeFind();
+      return;
+    }
     if (widget.embedded) {
       widget.binding!.onRequestClose?.call();
       return;
@@ -545,6 +586,8 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen>
 
   void _setViewMode(EditorViewMode mode) {
     if (mode == _viewMode) return;
+    // 查找依赖源码输入框的选区与底色高亮，离开源码视图就收起查找栏。
+    if (_findOpen) _closeFind();
     // 切换前先让输入框失焦，确保实时预览里的段落编辑已提交。
     FocusScope.of(context).unfocus();
     // 阅读视图的高亮由滚动位置驱动，切过去之前先按当前光标算一个初值。
@@ -569,6 +612,211 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen>
         selection: selection.isValid ? selection : TextSelection.collapsed(offset: 0),
       );
     });
+  }
+
+  // ---------------------------------------------------------------------------
+  // 查找与替换
+  // ---------------------------------------------------------------------------
+
+  /// 打开查找栏并聚焦查找框。
+  void _openFind() {
+    if (!_findOpen) {
+      // 查找统一在源码视图里完成：实时预览 / 阅读视图里看不到源码选区与底色。
+      FocusScope.of(context).unfocus();
+      final selection = _contentController.selection;
+      if (selection.isValid && !selection.isCollapsed) {
+        final selected = selection.textInside(_contentController.text);
+        // 只把单行选区带进查找框，避免把整段正文塞进单行输入框。
+        if (selected.isNotEmpty && !selected.contains('\n')) {
+          _findQueryController.text = selected;
+        }
+      }
+      setState(() {
+        _findOpen = true;
+        _viewMode = EditorViewMode.source;
+      });
+      _refreshFindMatches();
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _findQueryFocus.requestFocus();
+    });
+  }
+
+  void _closeFind() {
+    if (!_findOpen) return;
+    _findQueryFocus.unfocus();
+    _findReplaceFocus.unfocus();
+    _contentController.highlights = const <TextRange>[];
+    setState(() => _findOpen = false);
+  }
+
+  /// 查找栏里「代码块内」的匹配数，用于提示用户还有多少处默认不会被替换。
+  int get _findCodeMatchCount =>
+      _findMatches.where((match) => match.inCodeBlock).length;
+
+  /// 重算匹配。
+  ///
+  /// [followSelection] 为 true 时把当前项对齐到光标附近（查询变化、正文变化、
+  /// 替换之后都走这里），false 时只保留/夹住原下标。
+  void _refreshFindMatches({bool followSelection = true}) {
+    if (!_findOpen) return;
+    final text = _contentController.text;
+    final query = _findQueryController.text;
+    final matches = NoteFindReplace.find(
+      text,
+      query,
+      caseSensitive: _findCaseSensitive,
+    );
+    final selection = _contentController.selection;
+    // 取选区靠近文首的一端：从选区打开查找时，命中的应该是选中的那一处。
+    final cursor = selection.isValid ? selection.start : 0;
+    var index = _findIndex;
+    if (followSelection || index < 0 || index >= matches.length) {
+      index = matches.isEmpty ? -1 : _nearestFindIndex(matches, cursor);
+    }
+    _findMatchesText = text;
+    // 源码输入框据此把全部匹配铺底色，当前那处另有文本选区高亮。
+    _contentController.highlights = _findOpen
+        ? matches
+              .map((match) => TextRange(start: match.start, end: match.end))
+              .toList(growable: false)
+        : const <TextRange>[];
+    if (!mounted) return;
+    setState(() {
+      _findMatches = matches;
+      _findIndex = index;
+    });
+  }
+
+  /// 光标不在某处匹配内时，取它后面的第一处；到末尾则回到第一处。
+  int _nearestFindIndex(List<NoteTextMatch> matches, int offset) {
+    for (var i = 0; i < matches.length; i++) {
+      if (matches[i].end > offset) return i;
+    }
+    return 0;
+  }
+
+  /// 正文变化（用户输入、替换、勾选任务）时重算匹配；选区变化不重算。
+  void _handleFindSourceChanged() {
+    if (!_findOpen) return;
+    if (_contentController.text == _findMatchesText) return;
+    _refreshFindMatches();
+  }
+
+  void _handleFindQueryChanged() {
+    if (!_findOpen) return;
+    _refreshFindMatches();
+  }
+
+  void _toggleFindCaseSensitive() {
+    setState(() => _findCaseSensitive = !_findCaseSensitive);
+    _refreshFindMatches();
+  }
+
+  void _setFindIncludeCodeBlocks(bool value) {
+    setState(() => _findIncludeCodeBlocks = value);
+  }
+
+  /// 上一个 / 下一个匹配（循环）。
+  void _findStep(int delta) {
+    final count = _findMatches.length;
+    if (count == 0) return;
+    final base = _findIndex < 0 ? (delta > 0 ? -1 : 0) : _findIndex;
+    var next = (base + delta) % count;
+    if (next < 0) next += count;
+    _selectFindMatch(next);
+  }
+
+  /// 选中一处匹配：写入选区并聚焦源码输入框（选区只有聚焦时才画高亮）。
+  void _selectFindMatch(int index) {
+    if (index < 0 || index >= _findMatches.length) return;
+    final match = _findMatches[index];
+    setState(() => _findIndex = index);
+    _contentController.selection = TextSelection(
+      baseOffset: match.start,
+      extentOffset: match.end,
+    );
+    _contentFocus.requestFocus();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _contentFocus.context
+          ?.findAncestorStateOfType<EditableTextState>()
+          ?.bringIntoView(TextPosition(offset: match.start));
+    });
+  }
+
+  /// 替换当前匹配；代码块内的匹配需先打开「代码块内也替换」。
+  void _replaceFindMatch() {
+    final matches = _findMatches;
+    if (matches.isEmpty) {
+      _showToast(EditorStrings.findNoReplaceMatch, error: true);
+      return;
+    }
+    final index = (_findIndex < 0 ? 0 : _findIndex).clamp(
+      0,
+      matches.length - 1,
+    );
+    final match = matches[index];
+    if (match.inCodeBlock && !_findIncludeCodeBlocks) {
+      _showToast(EditorStrings.findCodeBlockSkipped, error: true);
+      _selectFindMatch(index);
+      return;
+    }
+    final result = NoteFindReplace.replaceMatch(
+      _contentController.text,
+      match,
+      _findReplaceController.text,
+    );
+    _contentController.value = TextEditingValue(
+      text: result.text,
+      selection: TextSelection.collapsed(offset: result.caret),
+    );
+    _refreshFindMatches();
+    if (_findMatches.isNotEmpty) {
+      _selectFindMatch(_findIndex < 0 ? 0 : _findIndex);
+    }
+  }
+
+  /// 全部替换。
+  ///
+  /// 未勾选「代码块内也替换」时只动正文，跳过的处数会明确提示；
+  /// 这是用户对「是否影响代码块」的决定，不要静默替换代码。
+  void _replaceAllFindMatches() {
+    final result = NoteFindReplace.replaceAll(
+      text: _contentController.text,
+      query: _findQueryController.text,
+      replacement: _findReplaceController.text,
+      caseSensitive: _findCaseSensitive,
+      includeCodeBlocks: _findIncludeCodeBlocks,
+    );
+    if (result.replaced == 0) {
+      _showToast(
+        result.skippedCodeBlocks > 0
+            ? EditorStrings.findReplaceSkippedOnly(result.skippedCodeBlocks)
+            : EditorStrings.findNoReplaceMatch,
+        error: true,
+      );
+      return;
+    }
+    final selection = _contentController.selection;
+    final caret = (selection.isValid ? selection.extentOffset : 0).clamp(
+      0,
+      result.text.length,
+    );
+    _contentController.value = TextEditingValue(
+      text: result.text,
+      selection: TextSelection.collapsed(offset: caret),
+    );
+    _refreshFindMatches();
+    _showToast(
+      result.skippedCodeBlocks > 0
+          ? EditorStrings.findReplacedSkipping(
+              result.replaced,
+              result.skippedCodeBlocks,
+            )
+          : EditorStrings.findReplaced(result.replaced),
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -800,6 +1048,11 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen>
         bindings: {
           const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
           const SingleActivator(LogicalKeyboardKey.keyS, meta: true): _save,
+          const SingleActivator(LogicalKeyboardKey.keyF, control: true): _openFind,
+          const SingleActivator(LogicalKeyboardKey.keyF, meta: true): _openFind,
+          // Esc 只在查找栏展开时拦截，其余时候不会吞掉别的返回操作。
+          if (_findOpen)
+            const SingleActivator(LogicalKeyboardKey.escape): _closeFind,
         },
         child: Scaffold(
         appBar: AppBar(
@@ -864,6 +1117,13 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen>
               isSelected: _outlineOpen && _outlineIsSidebar,
               onPressed: _toggleOutline,
               icon: const Icon(Icons.toc_rounded),
+            ),
+            // 查找 / 替换：命中后自动切到源码视图（底色与选区高亮都在源码里）。
+            IconButton(
+              tooltip: EditorStrings.findReplaceTooltip,
+              isSelected: _findOpen,
+              onPressed: _openFind,
+              icon: const Icon(Icons.search_rounded),
             ),
             Badge(
               isLabelVisible: _dirty,
@@ -1099,6 +1359,25 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_findOpen)
+          NoteFindReplaceBar(
+            queryController: _findQueryController,
+            replacementController: _findReplaceController,
+            queryFocusNode: _findQueryFocus,
+            replacementFocusNode: _findReplaceFocus,
+            matchCount: _findMatches.length,
+            currentIndex: _findIndex,
+            codeMatchCount: _findCodeMatchCount,
+            caseSensitive: _findCaseSensitive,
+            includeCodeBlocks: _findIncludeCodeBlocks,
+            onPrevious: () => _findStep(-1),
+            onNext: () => _findStep(1),
+            onReplace: _replaceFindMatch,
+            onReplaceAll: _replaceAllFindMatches,
+            onToggleCaseSensitive: _toggleFindCaseSensitive,
+            onIncludeCodeBlocksChanged: _setFindIncludeCodeBlocks,
+            onClose: _closeFind,
+          ),
         Expanded(
           child: switch (_viewMode) {
             EditorViewMode.live => _buildLivePreview(),
@@ -1432,6 +1711,94 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen>
       setState(() => _activeHeading = current);
     }
     return false;
+  }
+}
+
+/// 正文控制器 + 查找高亮。
+///
+/// [TextField] 通过 `controller.buildTextSpan` 取要绘制的富文本：在查找栏展开时
+/// 把每一处匹配铺一层浅底色，用户不用逐处点「下一个」也能看到全篇命中位置。
+/// 当前那处由文本选区负责（蓝底），所以这里不再区分「当前匹配」。
+class _FindHighlightController extends TextEditingController {
+  _FindHighlightController({super.text});
+
+  /// 需要高亮的源码区间；只在查找栏展开时有值。
+  List<TextRange> highlights = const <TextRange>[];
+
+  @override
+  TextSpan buildTextSpan({
+    required BuildContext context,
+    TextStyle? style,
+    required bool withComposing,
+  }) {
+    final source = text;
+    if (highlights.isEmpty || source.isEmpty) {
+      return super.buildTextSpan(
+        context: context,
+        style: style,
+        withComposing: withComposing,
+      );
+    }
+    final ranges = <TextRange>[];
+    for (final range in highlights) {
+      final start = range.start.clamp(0, source.length);
+      final end = range.end.clamp(start, source.length);
+      if (end > start) ranges.add(TextRange(start: start, end: end));
+    }
+    if (ranges.isEmpty) {
+      return super.buildTextSpan(
+        context: context,
+        style: style,
+        withComposing: withComposing,
+      );
+    }
+    final scheme = Theme.of(context).colorScheme;
+    final highlightStyle = TextStyle(
+      backgroundColor: scheme.primary.withValues(alpha: 0.22),
+    );
+    const composingStyle = TextStyle(decoration: TextDecoration.underline);
+    final composing = withComposing && value.isComposingRangeValid
+        ? value.composing
+        : TextRange.empty;
+
+    // 以所有区间端点切段，逐段判断是否命中高亮 / 正在输入法组词。
+    final cuts = <int>{0, source.length};
+    for (final range in ranges) {
+      cuts
+        ..add(range.start)
+        ..add(range.end);
+    }
+    if (composing.isValid && !composing.isCollapsed) {
+      cuts
+        ..add(composing.start.clamp(0, source.length))
+        ..add(composing.end.clamp(0, source.length));
+    }
+    final points = cuts.toList()..sort();
+    final children = <TextSpan>[];
+    for (var i = 0; i + 1 < points.length; i++) {
+      final start = points[i];
+      final end = points[i + 1];
+      if (end <= start) continue;
+      final highlighted = ranges.any(
+        (range) => range.start <= start && range.end >= end,
+      );
+      final composingHere = composing.isValid &&
+          !composing.isCollapsed &&
+          composing.start <= start &&
+          composing.end >= end;
+      TextStyle? childStyle;
+      if (highlighted && composingHere) {
+        childStyle = highlightStyle.merge(composingStyle);
+      } else if (highlighted) {
+        childStyle = highlightStyle;
+      } else if (composingHere) {
+        childStyle = composingStyle;
+      }
+      children.add(
+        TextSpan(text: source.substring(start, end), style: childStyle),
+      );
+    }
+    return TextSpan(style: style, children: children);
   }
 }
 

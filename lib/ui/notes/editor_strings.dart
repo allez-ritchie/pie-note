@@ -113,4 +113,39 @@ class EditorStrings {
   static const String toolCheckbox = '待办事项';
   static const String toolLink = '链接';
   static const String toolWiki = '双链笔记';
+
+  // 查找与替换
+  static const String findHint = '查找';
+  static const String replaceHint = '替换为';
+  static const String findNoResult = '无结果';
+  static const String findPrevious = '上一个';
+  static const String findNext = '下一个';
+  static const String findMatchCase = '区分大小写';
+  static const String findReplaceOne = '替换';
+  static const String findReplaceAll = '全部替换';
+  static const String findClose = '关闭查找';
+  static const String findIncludeCodeBlocks = '代码块内也替换';
+  static const String findCodeBlockSkipped = '该匹配位于代码块内，已跳过；可在查找栏打开「代码块内也替换」。';
+  static const String findNoReplaceMatch = '没有可替换的匹配';
+
+  /// 查找入口的提示（快捷键随平台显示 Ctrl 或 ⌘）。
+  static String get findReplaceTooltip =>
+      '查找与替换（${AppPlatform.shortcutKeyLabel}+F）';
+
+  static String findMatchCount(int current, int total) => '$current / $total';
+
+  /// 代码块里还有匹配时的作用域提示：让用户明确「默认不替换代码块」。
+  static String findCodeBlockNotice(int count) => '有 $count 处匹配位于代码块内，默认不替换。';
+
+  /// 用户已打开「代码块内也替换」时的提示。
+  static String findCodeBlockIncluded(int count) => '代码块内 $count 处将一并替换。';
+
+  static String findReplaced(int count) => '已替换 $count 处';
+
+  static String findReplacedSkipping(int replaced, int skipped) =>
+      '已替换 $replaced 处，跳过代码块内 $skipped 处';
+
+  /// 正文里没有匹配、只有代码块里有时，明确告诉用户为什么没替换。
+  static String findReplaceSkippedOnly(int skipped) =>
+      '代码块内 $skipped 处未替换；可打开「代码块内也替换」。';
 }
